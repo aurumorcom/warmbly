@@ -42,6 +42,9 @@ const (
 	aiVarResearchFetchBudget   = 5
 	aiVarResearchMaxIterations = 8
 	aiVarResearchTimeout       = 45 * time.Second
+
+	// aiVarResearchContextMax caps the formatted saved contact research injected into AI block prompts.
+	aiVarResearchContextMax = 2400
 )
 
 type aiVarKeySuffixKey struct{}
@@ -164,6 +167,10 @@ func (s *tasksService) resolveAIVariablesWith(ctx context.Context, campaign *mod
 		ContactEmail: contact.Email,
 	}})
 
+	var (
+		researchLoaded bool
+		researchCtx    string
+	)
 	for _, ref := range refs {
 		if _, ok := resolved[ref.id]; ok {
 			continue // cached
@@ -178,10 +185,18 @@ func (s *tasksService) resolveAIVariablesWith(ctx context.Context, campaign *mod
 			resolved[ref.id] = "" // empty instruction: no charge, no text
 			continue
 		}
+		if !researchLoaded {
+			researchLoaded = true
+			if s.researchRepo != nil {
+				if run, rerr := s.researchRepo.LatestSucceededByContact(ctx, *campaign.OrganizationID, contact.ID); rerr == nil {
+					researchCtx = FormatContactResearchContext(run)
+				}
+			}
+		}
 
 		// Give the model the surrounding email so the fragment flows with it.
 		before, after := aiVarSurrounding(bodyPlain, "[[ai:"+ref.id+"]]")
-		text, gerr := s.generateAIVariable(ctx, *campaign.OrganizationID, contact, cfg, rendered, before, after,
+		text, gerr := s.generateAIVariable(ctx, *campaign.OrganizationID, contact, cfg, researchCtx, rendered, before, after,
 			fmt.Sprintf("seq_ai_var:%s:%s:%s:%s%s", campaign.ID, contact.ID, sequenceID, ref.id, aiVarKeySuffix(ctx)))
 		if gerr != nil {
 			// The send retries. Tokens were not charged. A search that returned
@@ -242,7 +257,7 @@ func decodeAIVarConfig(b64 string) (aiVarConfig, bool) {
 // isn't; instant mode runs a tool-less completion (optionally with one web
 // search). Billing mirrors the AI switch step: balance check -> generate ->
 // charge the actual usage (tokens plus the agent's web searches) once per key.
-func (s *tasksService) generateAIVariable(ctx context.Context, orgID uuid.UUID, contact *models.Contact, cfg aiVarConfig, rendered, before, after, idemKey string) (string, error) {
+func (s *tasksService) generateAIVariable(ctx context.Context, orgID uuid.UUID, contact *models.Contact, cfg aiVarConfig, researchCtx, rendered, before, after, idemKey string) (string, error) {
 	if s.aiProvider == nil || s.aiCredits == nil {
 		return "", errors.New("per-recipient AI variables are not available on this deployment")
 	}
@@ -281,12 +296,12 @@ func (s *tasksService) generateAIVariable(ctx context.Context, orgID uuid.UUID, 
 		gerr  error
 	)
 	if research && s.aiTools != nil {
-		text, usage, gerr = s.generateAIVariableResearch(ctx, orgID, contact, vc, rendered, before, after, model)
+		text, usage, gerr = s.generateAIVariableResearch(ctx, orgID, contact, vc, researchCtx, rendered, before, after, model)
 	}
 	// instant, research-without-a-registry, or research whose registry had no
 	// web tools all fall back to the single-completion path.
 	if !research || s.aiTools == nil || errors.Is(gerr, errAIVarNoTools) {
-		text, usage, gerr = s.generateAIVariableCompletion(ctx, orgID, contact, vc, cfg, rendered, before, after, model, research, idemKey)
+		text, usage, gerr = s.generateAIVariableCompletion(ctx, orgID, contact, vc, cfg, researchCtx, rendered, before, after, model, research, idemKey)
 	}
 
 	if gerr != nil || strings.TrimSpace(text) == "" {
@@ -306,7 +321,7 @@ func (s *tasksService) generateAIVariable(ctx context.Context, orgID uuid.UUID, 
 // blocks with web search on (and research degraded here), it first enriches the
 // prompt with one bounded web lookup, fenced as untrusted. Returns the snippet
 // and the tokens used; the caller charges them.
-func (s *tasksService) generateAIVariableCompletion(ctx context.Context, orgID uuid.UUID, contact *models.Contact, vc generation.VoiceContext, cfg aiVarConfig, rendered, before, after, model string, research bool, idemKey string) (string, credits.Usage, error) {
+func (s *tasksService) generateAIVariableCompletion(ctx context.Context, orgID uuid.UUID, contact *models.Contact, vc generation.VoiceContext, cfg aiVarConfig, researchCtx, rendered, before, after, model string, research bool, idemKey string) (string, credits.Usage, error) {
 	web := ""
 	if (cfg.WebSearch || research) && s.aiSearch != nil {
 		if q := switchSearchQuery(contact); q != "" {
@@ -325,7 +340,7 @@ func (s *tasksService) generateAIVariableCompletion(ctx context.Context, orgID u
 	cctx, cancel := context.WithTimeout(ctx, aiVarTimeout)
 	defer cancel()
 
-	system, prompt := buildAIVariablePrompt(vc, contact, rendered, web, before, after)
+	system, prompt := buildAIVariablePrompt(vc, contact, researchCtx, rendered, web, before, after)
 	res, gerr := s.aiProvider.Complete(cctx, generation.CompletionRequest{
 		System:      system,
 		Prompt:      prompt,
@@ -347,7 +362,7 @@ func (s *tasksService) generateAIVariableCompletion(ctx context.Context, orgID u
 // writes the snippet. Read-only web tools need no org permission, so a bare
 // org-scoped invocation suffices. Returns errAIVarNoTools when the registry has
 // no web tools, so the caller degrades to a completion.
-func (s *tasksService) generateAIVariableResearch(ctx context.Context, orgID uuid.UUID, contact *models.Contact, vc generation.VoiceContext, rendered, before, after, model string) (string, credits.Usage, error) {
+func (s *tasksService) generateAIVariableResearch(ctx context.Context, orgID uuid.UUID, contact *models.Contact, vc generation.VoiceContext, researchCtx, rendered, before, after, model string) (string, credits.Usage, error) {
 	searchBudget, fetchBudget := aiVarResearchSearchBudget, aiVarResearchFetchBudget
 	tools := make([]generation.ToolDef, 0, 2)
 	for _, t := range s.aiTools.WebResearchTools(orgID) {
@@ -365,10 +380,20 @@ func (s *tasksService) generateAIVariableResearch(ctx context.Context, orgID uui
 	// Same inline-snippet humanizer as the completion path, plus a research rider
 	// that scopes the web tools and pins facts to what's actually found.
 	system := generation.BuildInlineSnippetRules(vc) +
-		" Use search_web and fetch_url within budget to find a specific, recent, verifiable detail about this contact or their company, then STOP calling tools and write the fragment. Never invent facts; if nothing specific turns up, write a safe line from the contact's known fields." +
+		" Use search_web and fetch_url within budget to find a specific, recent, verifiable detail about this contact or their company (or use Contact research if it already answers the instruction, searching only if gaps remain), then STOP calling tools and write the fragment. Never invent facts; if nothing specific turns up, write a safe line from the contact's known fields." +
 		aiVarUntrustedRider
-	user := "Instruction: " + rendered + "\n\nContact data:\n" + aiFenceUntrusted(contactAIContext(contact)) +
-		aiVarGapBlock(before, after) + "\n\nResearch within budget, then write only the fragment that fills the gap."
+	var userB strings.Builder
+	userB.WriteString("Instruction: ")
+	userB.WriteString(rendered)
+	if strings.TrimSpace(researchCtx) != "" {
+		userB.WriteString("\n\nContact research:\n")
+		userB.WriteString(aiFenceUntrusted(researchCtx))
+	}
+	userB.WriteString("\n\nContact data:\n")
+	userB.WriteString(aiFenceUntrusted(contactAIContext(contact)))
+	userB.WriteString(aiVarGapBlock(before, after))
+	userB.WriteString("\n\nResearch within budget, then write only the fragment that fills the gap.")
+	user := userB.String()
 
 	rctx, cancel := context.WithTimeout(ctx, aiVarResearchTimeout)
 	defer cancel()
@@ -463,7 +488,7 @@ func aiVarGapBlock(before, after string) string {
 // (plain, no copywriting rhythm, fragment-only), then hands the model the
 // instruction, the contact fields, any web context (both fenced as untrusted
 // outside-workspace data), and the surrounding email so the fragment joins it.
-func buildAIVariablePrompt(vc generation.VoiceContext, contact *models.Contact, instruction, web, before, after string) (system, prompt string) {
+func buildAIVariablePrompt(vc generation.VoiceContext, contact *models.Contact, research, instruction, web, before, after string) (system, prompt string) {
 	system = generation.BuildInlineSnippetRules(vc) + aiVarUntrustedRider
 
 	var b strings.Builder
@@ -472,6 +497,10 @@ func buildAIVariablePrompt(vc generation.VoiceContext, contact *models.Contact, 
 	if web != "" {
 		b.WriteString("\n\nWeb search results about the contact's company:\n")
 		b.WriteString(aiFenceUntrusted(web))
+	}
+	if strings.TrimSpace(research) != "" {
+		b.WriteString("\n\nContact research:\n")
+		b.WriteString(aiFenceUntrusted(research))
 	}
 	b.WriteString("\n\nContact data:\n")
 	b.WriteString(aiFenceUntrusted(contactAIContext(contact)))
@@ -485,7 +514,191 @@ func buildAIVariablePrompt(vc generation.VoiceContext, contact *models.Contact, 
 // editor's Preview and what actually ships). before/after are the surrounding
 // email text around the block; empty when the block stands alone.
 func BuildAIVariablePrompt(vc generation.VoiceContext, contact models.Contact, instruction, web, before, after string) (system, prompt string) {
-	return buildAIVariablePrompt(vc, &contact, instruction, web, before, after)
+	return buildAIVariablePrompt(vc, &contact, "", instruction, web, before, after)
+}
+
+// BuildAIVariablePromptWithResearch mirrors BuildAIVariablePrompt with saved contact research included.
+func BuildAIVariablePromptWithResearch(vc generation.VoiceContext, contact models.Contact, research, instruction, web, before, after string) (system, prompt string) {
+	return buildAIVariablePrompt(vc, &contact, research, instruction, web, before, after)
+}
+
+// FormatContactResearchContext renders a succeeded ContactResearchRun into a
+// bounded, plain-text summary suitable for fencing inside an AI block prompt.
+func FormatContactResearchContext(run *models.ContactResearchRun) string {
+	if run == nil || run.Status != models.ResearchSucceeded || run.Result.NothingFound {
+		return ""
+	}
+	res := run.Result
+	var b strings.Builder
+
+	if c := res.Company; c != nil {
+		var parts []string
+		if s := strings.TrimSpace(c.Summary); s != "" {
+			parts = append(parts, aiTruncate(s, 400))
+		}
+		if s := strings.TrimSpace(c.Industry); s != "" {
+			parts = append(parts, "Industry: "+aiTruncate(s, 120))
+		}
+		if s := strings.TrimSpace(c.SizeEstimate); s != "" {
+			parts = append(parts, "Size: "+aiTruncate(s, 80))
+		}
+		if s := strings.TrimSpace(c.SellsTo); s != "" {
+			parts = append(parts, "Sells to: "+aiTruncate(s, 160))
+		}
+		if len(c.TechOrStackSignals) > 0 {
+			var tech []string
+			for i, t := range c.TechOrStackSignals {
+				if i >= 8 {
+					break
+				}
+				if s := strings.TrimSpace(t); s != "" {
+					tech = append(tech, aiTruncate(s, 60))
+				}
+			}
+			if len(tech) > 0 {
+				parts = append(parts, "Tech: "+strings.Join(tech, ", "))
+			}
+		}
+		if len(parts) > 0 {
+			b.WriteString("Company: ")
+			b.WriteString(strings.Join(parts, "; "))
+			b.WriteString("\n")
+		}
+	}
+
+	if p := res.Person; p != nil {
+		var parts []string
+		if p.RoleConfirmed {
+			parts = append(parts, "Role confirmed")
+		}
+		if s := strings.TrimSpace(p.Title); s != "" {
+			parts = append(parts, "Title: "+aiTruncate(s, 160))
+		}
+		if len(parts) > 0 {
+			b.WriteString("Person: ")
+			b.WriteString(strings.Join(parts, "; "))
+			b.WriteString("\n")
+		}
+		if len(p.PublicArtifacts) > 0 {
+			wroteHeader := false
+			for i, a := range p.PublicArtifacts {
+				if i >= 3 {
+					break
+				}
+				what := strings.TrimSpace(a.What)
+				if what == "" {
+					continue
+				}
+				if !wroteHeader {
+					b.WriteString("Public artifacts:\n")
+					wroteHeader = true
+				}
+				b.WriteString("- ")
+				b.WriteString(aiTruncate(what, 160))
+				if where := strings.TrimSpace(a.Where); where != "" {
+					b.WriteString(" (")
+					b.WriteString(aiTruncate(where, 80))
+					if when := strings.TrimSpace(a.When); when != "" {
+						b.WriteString(", ")
+						b.WriteString(aiTruncate(when, 40))
+					}
+					b.WriteString(")")
+				} else if when := strings.TrimSpace(a.When); when != "" {
+					b.WriteString(" (")
+					b.WriteString(aiTruncate(when, 40))
+					b.WriteString(")")
+				}
+				b.WriteString("\n")
+			}
+		}
+	}
+
+	if len(res.Signals) > 0 {
+		wroteHeader := false
+		for i, sig := range res.Signals {
+			if i >= 5 {
+				break
+			}
+			fact := strings.TrimSpace(sig.Fact)
+			if fact == "" {
+				continue
+			}
+			if !wroteHeader {
+				b.WriteString("Signals:\n")
+				wroteHeader = true
+			}
+			b.WriteString("- ")
+			if conf := strings.TrimSpace(sig.Confidence); conf != "" {
+				b.WriteString("[")
+				b.WriteString(aiTruncate(conf, 16))
+				b.WriteString("] ")
+			}
+			if typ := strings.TrimSpace(sig.Type); typ != "" {
+				b.WriteString(aiTruncate(typ, 40))
+				b.WriteString(": ")
+			}
+			b.WriteString(aiTruncate(fact, 240))
+			if when := strings.TrimSpace(sig.When); when != "" {
+				b.WriteString(" (")
+				b.WriteString(aiTruncate(when, 40))
+				b.WriteString(")")
+			}
+			b.WriteString("\n")
+		}
+	}
+
+	if len(res.Hooks) > 0 {
+		wroteHeader := false
+		for i, h := range res.Hooks {
+			if i >= 3 {
+				break
+			}
+			opener := strings.TrimSpace(h.OpenerLine)
+			why := strings.TrimSpace(h.WhyRelevant)
+			based := strings.TrimSpace(h.BasedOn)
+			if opener == "" && why == "" && based == "" {
+				continue
+			}
+			if !wroteHeader {
+				b.WriteString("Hooks:\n")
+				wroteHeader = true
+			}
+			b.WriteString("- ")
+			if based != "" {
+				b.WriteString("Based on ")
+				b.WriteString(aiTruncate(based, 80))
+			}
+			if why != "" {
+				if based != "" {
+					b.WriteString(" (")
+					b.WriteString(aiTruncate(why, 180))
+					b.WriteString(")")
+				} else {
+					b.WriteString(aiTruncate(why, 180))
+				}
+			}
+			if opener != "" {
+				if based != "" || why != "" {
+					b.WriteString(" -> ")
+				}
+				b.WriteString("Opener: ")
+				b.WriteString(aiTruncate(opener, 220))
+			}
+			b.WriteString("\n")
+		}
+	}
+
+	if notes := strings.TrimSpace(res.ResearchNotes); notes != "" {
+		b.WriteString("Notes: ")
+		b.WriteString(aiTruncate(notes, 240))
+		b.WriteString("\n")
+	}
+
+	out := strings.TrimSpace(b.String())
+	if out == "" {
+		return ""
+	}
+	return clampHead(out, aiVarResearchContextMax)
 }
 
 // substituteAIVariables replaces resolved blocks in all three strings. In HTML

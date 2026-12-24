@@ -87,6 +87,7 @@ func (h *Handler) GenerateAIVariable(c *gin.Context) {
 	// Resolve the contact to render the prompt against: a supplied id (must be in
 	// the org) or a sample contact.
 	contact := sampleContact()
+	hasRealContact := false
 	if strings.TrimSpace(req.ContactID) != "" {
 		cid, perr := uuid.Parse(strings.TrimSpace(req.ContactID))
 		if perr != nil {
@@ -112,6 +113,7 @@ func (h *Handler) GenerateAIVariable(c *gin.Context) {
 			return
 		}
 		contact = found[0]
+		hasRealContact = true
 	}
 
 	rendered := strings.TrimSpace(tasks.RenderTemplate(req.Prompt, contact))
@@ -169,12 +171,19 @@ func (h *Handler) GenerateAIVariable(c *gin.Context) {
 		}
 	}
 
+	researchCtx := ""
+	if hasRealContact && h.ResearchRepo != nil {
+		if run, rerr := h.ResearchRepo.LatestSucceededByContact(reqCtx, *orgID, contact.ID); rerr == nil {
+			researchCtx = tasks.FormatContactResearchContext(run)
+		}
+	}
+
 	// Ground the humanizer with the org's voice and the standard merge variables,
 	// so preview matches the send path's shared voice rules. The standard five
 	// tokens are enough here; per-contact custom keys are the send path's concern.
 	vc := h.orgVoice(reqCtx, *orgID, req.Tone)
 	vc.AvailableVars = generation.StandardMergeVars
-	system, prompt := tasks.BuildAIVariablePrompt(vc, contact, rendered, web,
+	system, prompt := tasks.BuildAIVariablePromptWithResearch(vc, contact, researchCtx, rendered, web,
 		clampPreviewContext(req.ContextBefore), clampPreviewContext(req.ContextAfter))
 
 	cctx, cancel := context.WithTimeout(reqCtx, aiVarPreviewTimeout)

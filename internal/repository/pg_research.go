@@ -21,6 +21,8 @@ type ResearchRepository interface {
 	CreateRun(ctx context.Context, run *models.ContactResearchRun, idempotencyKey string) (created *models.ContactResearchRun, replayed bool, err error)
 	GetRun(ctx context.Context, orgID, id uuid.UUID) (*models.ContactResearchRun, error)
 	ListByContact(ctx context.Context, orgID, contactID uuid.UUID, limit int) ([]models.ContactResearchRun, error)
+	// LatestSucceededByContact returns the newest succeeded research run for one contact in an org.
+	LatestSucceededByContact(ctx context.Context, orgID, contactID uuid.UUID) (*models.ContactResearchRun, error)
 	// UpdateRun writes the terminal state (status, result, error, charge, model,
 	// tokens).
 	UpdateRun(ctx context.Context, run *models.ContactResearchRun) error
@@ -125,6 +127,18 @@ func (r *researchRepository) ListByContact(ctx context.Context, orgID, contactID
 		out = append(out, run)
 	}
 	return out, rows.Err()
+}
+
+func (r *researchRepository) LatestSucceededByContact(ctx context.Context, orgID, contactID uuid.UUID) (*models.ContactResearchRun, error) {
+	run := &models.ContactResearchRun{}
+	err := scanRun(r.DB.QueryRow(ctx, `SELECT `+researchCols+` FROM contact_research_runs WHERE org_id = $1 AND contact_id = $2 AND status = 'succeeded' ORDER BY created_at DESC LIMIT 1`, orgID, contactID), run)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return run, nil
 }
 
 func (r *researchRepository) UpdateRun(ctx context.Context, run *models.ContactResearchRun) error {
