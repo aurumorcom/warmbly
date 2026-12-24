@@ -380,7 +380,7 @@ func (s *tasksService) generateAIVariableResearch(ctx context.Context, orgID uui
 	// Same inline-snippet humanizer as the completion path, plus a research rider
 	// that scopes the web tools and pins facts to what's actually found.
 	system := generation.BuildInlineSnippetRules(vc) +
-		" Use search_web and fetch_url within budget to find a specific, recent, verifiable detail about this contact or their company (or use Contact research if it already answers the instruction, searching only if gaps remain), then STOP calling tools and write the fragment. Never invent facts; if nothing specific turns up, write a safe line from the contact's known fields." +
+		" Use search_web and fetch_url within budget to find a specific, recent, verifiable detail about this contact or their company, then STOP calling tools and write the fragment. Never invent facts; if nothing specific turns up, write a safe line from the contact's known fields." +
 		aiVarUntrustedRider
 	var userB strings.Builder
 	userB.WriteString("Instruction: ")
