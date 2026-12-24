@@ -398,6 +398,10 @@ func (d Deps) updateDeal(ctx context.Context, inv Invocation, args json.RawMessa
 	userID := inv.UserID
 	deal, xerr := d.CRM.UpdateDeal(ctx, inv.OrgID, did, &userID, upd)
 	if xerr != nil {
+		if xerr.Identifier == "crm_sync_pending" && deal != nil {
+			d.logAudit(ctx, inv, models.AuditActionUpdate, models.AuditEntityCRMDeal, &did, map[string]string{"sync_pending": "true"})
+			return jsonResult(map[string]any{"deal": deal, "sync_pending": true})
+		}
 		return "", fromErrx(xerr)
 	}
 	d.logAudit(ctx, inv, models.AuditActionUpdate, models.AuditEntityCRMDeal, &did, nil)
@@ -423,6 +427,10 @@ func (d Deps) moveDealStage(ctx context.Context, inv Invocation, args json.RawMe
 	userID := inv.UserID
 	deal, xerr := d.CRM.UpdateDeal(ctx, inv.OrgID, did, &userID, &models.UpdateDeal{StageID: &sid})
 	if xerr != nil {
+		if xerr.Identifier == "crm_sync_pending" && deal != nil {
+			d.logAudit(ctx, inv, models.AuditActionUpdate, models.AuditEntityCRMDeal, &did, map[string]string{"sync_pending": "true"})
+			return jsonResult(map[string]any{"deal": deal, "sync_pending": true})
+		}
 		return "", fromErrx(xerr)
 	}
 	d.logAudit(ctx, inv, models.AuditActionUpdate, models.AuditEntityCRMDeal, &did, nil)
@@ -533,6 +541,10 @@ func (d Deps) applyTaskUpdate(ctx context.Context, inv Invocation, taskID uuid.U
 	userID := inv.UserID
 	task, xerr := d.CRM.UpdateCRMTask(ctx, inv.OrgID, taskID, &userID, upd)
 	if xerr != nil {
+		if xerr.Identifier == "crm_sync_pending" && task != nil {
+			d.logAudit(ctx, inv, models.AuditActionUpdate, models.AuditEntityCRMTask, &taskID, map[string]string{"sync_pending": "true"})
+			return jsonResult(map[string]any{"task": task, "sync_pending": true})
+		}
 		return "", fromErrx(xerr)
 	}
 	d.logAudit(ctx, inv, models.AuditActionUpdate, models.AuditEntityCRMTask, &taskID, nil)
@@ -842,6 +854,10 @@ func (d Deps) addContactNote(ctx context.Context, inv Invocation, args json.RawM
 	}
 	note, xerr := d.CRM.CreateNote(ctx, inv.OrgID, cid, inv.UserID, &models.CreateContactNote{Content: in.Body})
 	if xerr != nil {
+		if xerr.Identifier == "crm_sync_pending" && note != nil {
+			d.logAudit(ctx, inv, models.AuditActionCreate, models.AuditEntityCRMNote, &note.ID, map[string]string{"sync_pending": "true"})
+			return jsonResult(map[string]any{"ok": true, "note_id": note.ID.String(), "sync_pending": true})
+		}
 		return "", fromErrx(xerr)
 	}
 	d.logAudit(ctx, inv, models.AuditActionCreate, models.AuditEntityCRMNote, &note.ID, nil)
@@ -889,6 +905,10 @@ func (d Deps) createTask(ctx context.Context, inv Invocation, args json.RawMessa
 
 	task, xerr := d.CRM.CreateCRMTask(ctx, inv.OrgID, inv.UserID, req)
 	if xerr != nil {
+		if xerr.Identifier == "crm_sync_pending" && task != nil {
+			d.logAudit(ctx, inv, models.AuditActionCreate, models.AuditEntityCRMTask, &task.ID, map[string]string{"title": task.Title, "sync_pending": "true"})
+			return jsonResult(map[string]any{"ok": true, "task_id": task.ID.String(), "sync_pending": true})
+		}
 		return "", fromErrx(xerr)
 	}
 	d.logAudit(ctx, inv, models.AuditActionCreate, models.AuditEntityCRMTask, &task.ID, map[string]string{"title": task.Title})
@@ -937,6 +957,10 @@ func (d Deps) createDeal(ctx context.Context, inv Invocation, args json.RawMessa
 
 	deal, xerr := d.CRM.CreateDeal(ctx, inv.OrgID, req)
 	if xerr != nil {
+		if xerr.Identifier == "crm_sync_pending" && deal != nil {
+			d.logAudit(ctx, inv, models.AuditActionCreate, models.AuditEntityCRMDeal, &deal.ID, map[string]string{"name": deal.Name, "sync_pending": "true"})
+			return jsonResult(map[string]any{"ok": true, "deal_id": deal.ID.String(), "sync_pending": true})
+		}
 		return "", fromErrx(xerr)
 	}
 	d.logAudit(ctx, inv, models.AuditActionCreate, models.AuditEntityCRMDeal, &deal.ID, map[string]string{"name": deal.Name})

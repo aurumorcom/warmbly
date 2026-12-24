@@ -54,6 +54,7 @@ import { cn } from "@/lib/utils";
 
 import { IntegrationDialog, SectionTitle } from "./IntegrationDialog";
 import FieldMapEditor from "./FieldMapEditor";
+import ProviderGlyph from "./ProviderGlyph";
 import InboundUrlDialog from "./InboundUrlDialog";
 import { SlackStatusBanner, SlackTabBar, SlackTabContent, type SlackTab } from "./SlackPanel";
 import StatusPill, { HealthDot } from "./StatusPill";
@@ -111,8 +112,8 @@ export default function ConnectionDetail({
     const isOAuth = conn.auth_method === "oauth";
     const needsReauth = conn.status === "reauth_required";
     const isSlack = conn.provider === "slack";
-    // HubSpot and Pipedrive have their own home: CRM mode, mapping, rules.
-    const crmHome = conn.provider === "hubspot" || conn.provider === "pipedrive" ? CRM_INFO[conn.provider as ExternalCrm] : null;
+    // HubSpot, Pipedrive and Twenty have their own home: CRM mode, mapping, rules.
+    const crmHome = conn.provider === "hubspot" || conn.provider === "pipedrive" || conn.provider === "twenty" ? CRM_INFO[conn.provider as ExternalCrm] : null;
     const onCrmHome = useLocation({ select: (l) => !!crmHome && l.pathname.startsWith(crmHome.settingsPath) });
 
     async function handleReauth() {
@@ -268,7 +269,7 @@ export default function ConnectionDetail({
                         </div>
                     )}
 
-                    {/* HubSpot and Pipedrive: CRM mode, field mapping and rules live on their own page */}
+                    {/* External CRMs: CRM mode, field mapping and rules live on their own page */}
                     {crmHome && !onCrmHome && (
                         <div className="px-5 py-4">
                             <HomeLink

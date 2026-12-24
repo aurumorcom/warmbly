@@ -100,6 +100,8 @@ func Run(
 	// Pipedrive webhooks, one URL per connection, authenticated by a Basic auth
 	// password derived from the connection and the app's client secret.
 	r.POST("/api/v1/integrations/pipedrive/webhooks/:connectionId", h.PipedriveWebhook)
+	// Twenty webhooks, one URL per connection, verified by HMAC-SHA256.
+	r.POST("/api/v1/integrations/twenty/webhooks/:connectionId", h.TwentyWebhook)
 	// The Warmbly panel on Pipedrive person and deal pages and its two modals,
 	// each signed by Pipedrive with a JWT over the app's client secret.
 	r.GET("/api/v1/integrations/pipedrive/app/panel", h.PipedrivePanel)
@@ -1610,7 +1612,7 @@ func Run(
 				integrations.PUT("/connections/:id/field-mappings", write, h.ReplaceConnectionFieldMappings)
 				integrations.GET("/connections/:id/runs", read, h.ListConnectionSyncRuns)
 				integrations.GET("/connections/:id/webhook-secret", write, middleware.RequireFreshAuth(), h.GetConnectionWebhookSecret)
-				integrations.PUT("/connections/:id/signing-key", write, h.SetConnectionSigningKey)
+				integrations.PUT("/connections/:id/signing-key", write, middleware.RequireFreshAuth(), h.SetConnectionSigningKey)
 				integrations.POST("/connections/:id/rotate-inbound-url", write, h.RotateConnectionInboundURL)
 				integrations.POST("/connections/:id/test", write, h.TestConnection)
 				integrations.POST("/connections/:id/push", operate, h.PushContactsToIntegration)

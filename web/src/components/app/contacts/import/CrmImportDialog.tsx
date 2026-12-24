@@ -348,7 +348,9 @@ function ListStep({
                 <p className="text-[11.5px] text-slate-500 mt-0.5">
                     {crm.id === "pipedrive"
                         ? "A saved people filter brings in whoever matches it right now."
-                        : "Active lists bring in whoever is on them right now. Static lists bring in their saved members."}
+                        : crm.id === "twenty"
+                          ? "Import everyone in All People or pick a saved Twenty People view."
+                          : "Active lists bring in whoever is on them right now. Static lists bring in their saved members."}
                 </p>
             </div>
             <SearchInput value={q} onChange={setQ} placeholder={`Search ${crm.name} ${crm.words.lists}…`} autoFocus className="w-full" />
@@ -442,7 +444,9 @@ function ListPage({
                             ? `No ${crm.name} ${crm.words.list} matches that search.`
                             : crm.id === "pipedrive"
                               ? "This Pipedrive account has no saved people filters yet."
-                              : "This HubSpot account has no contact lists yet."}
+                              : crm.id === "twenty"
+                                ? "This Twenty workspace has no saved People views yet."
+                                : "This HubSpot account has no contact lists yet."}
                     </p>
                 </div>
             )}
@@ -475,7 +479,7 @@ function ListPage({
                                 {listSize(l, crm)}
                             </span>
                         </span>
-                        {crm.id !== "pipedrive" && (
+                        {crm.id === "hubspot" && (
                             <span
                                 className={cn(
                                     "shrink-0 h-5 px-1.5 rounded text-[10.5px] font-medium inline-flex items-center",
@@ -532,7 +536,8 @@ function ReviewStep({
     }, [key, mutate, reset]);
 
     const rules = guardRules(settings?.config?.guards, metadata.data?.lifecycle_stages, crm);
-    const skippedTotal = result?.skipped.reduce((n, s) => n + s.count, 0) ?? 0;
+    const skipped = result?.skipped ?? [];
+    const skippedTotal = skipped.reduce((n, s) => n + s.count, 0);
     const loading = !result && !preview.isError;
 
     return (
@@ -546,7 +551,9 @@ function ReviewStep({
                     <p className="text-[11.5px] text-slate-500">
                         {crm.id === "pipedrive"
                             ? `Saved people filter${result ? ` · ${result.total.toLocaleString()} ${result.total === 1 ? "person" : "people"}` : ""}`
-                            : `${listSize(list, crm)} · ${list.dynamic ? "Active list" : "Static list"}`}
+                            : crm.id === "twenty"
+                              ? `Saved people view${result ? ` · ${result.total.toLocaleString()} ${result.total === 1 ? "person" : "people"}` : ""}`
+                              : `${listSize(list, crm)} · ${list.dynamic ? "Active list" : "Static list"}`}
                     </p>
                 </div>
             </div>
@@ -600,13 +607,13 @@ function ReviewStep({
                         <Tile label="Skipped" value={skippedTotal} tone={skippedTotal ? "amber" : "slate"} />
                     </div>
 
-                    {result.skipped.length > 0 && (
+                    {skipped.length > 0 && (
                         <div>
                             <p className="text-[10px] uppercase tracking-[0.14em] font-semibold text-slate-500 mb-1.5">
                                 Why {skippedTotal.toLocaleString()} {skippedTotal === 1 ? "is" : "are"} skipped
                             </p>
                             <div className="rounded-md border border-slate-200 bg-white overflow-hidden">
-                                {result.skipped.map((s) => (
+                                {skipped.map((s) => (
                                     <div
                                         key={s.reason}
                                         className="flex items-center gap-2 px-3 py-1.5 border-b last:border-b-0 border-slate-100"
@@ -657,8 +664,9 @@ function ReviewStep({
                     {result.truncated && (
                         <p className="flex items-start gap-1.5 text-[11px] text-slate-500 leading-snug">
                             <AlertTriangleIcon className="w-3 h-3 text-amber-500 mt-px shrink-0" />
-                            This {crm.words.list} is larger than one import takes, so the first {MAX_LIST_IMPORT.toLocaleString()} members are
-                            read. Import again later for the rest.
+                            {crm.id === "twenty"
+                                ? `This ${crm.words.list} has more than 500 people, so only the first 500 are read.`
+                                : `This ${crm.words.list} is larger than one import takes, so the first ${MAX_LIST_IMPORT.toLocaleString()} members are read. Import again later for the rest.`}
                         </p>
                     )}
 
@@ -707,10 +715,10 @@ function guardRules(
     return out;
 }
 
-// "1,204 contacts", or nothing to count for a Pipedrive filter.
+// "1,204 contacts", or nothing to count for a Pipedrive filter or Twenty view.
 function listSize(l: CRMList, crm: CrmInfo): string {
-    if (l.size < 0) return "Saved people filter";
-    const noun = crm.id === "pipedrive" ? (l.size === 1 ? "person" : "people") : l.size === 1 ? "contact" : "contacts";
+    if (l.size < 0) return crm.id === "twenty" ? "Saved people view" : "Saved people filter";
+    const noun = crm.id === "pipedrive" || crm.id === "twenty" ? (l.size === 1 ? "person" : "people") : l.size === 1 ? "contact" : "contacts";
     return `${l.size.toLocaleString()} ${noun}`;
 }
 

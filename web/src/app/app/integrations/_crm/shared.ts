@@ -43,6 +43,19 @@ const DEFAULT_CONFIGS: Record<ExternalCrm, CRMProviderConfig> = {
         field_map: { first_name: "first_name", last_name: "last_name", company: "org_name", phone: "phone" },
         field_direction: {},
     },
+    twenty: {
+        activity: { sent: false, replies: false, bounces: false, unsubscribes: false, meetings: false, opens: false, clicks: false },
+        create_contacts: true,
+        create_companies: false,
+        write_properties: true,
+        positive_reply: { lead_status: "", lifecycle_stage: "", create_deal: false },
+        exit_rules: { deal_created: false, lifecycle_stages: [], opted_out: false },
+        guards: { skip_lifecycle_stages: [], skip_open_deals: false, skip_other_owners: false, skip_opted_out: true },
+        deal_pipelines: [],
+        display_properties: [],
+        field_map: { first_name: "firstName", last_name: "lastName", phone: "primaryPhoneNumber" },
+        field_direction: {},
+    },
 };
 
 export function defaultConfig(provider: ExternalCrm): CRMProviderConfig {
@@ -93,10 +106,21 @@ const BASE_FIELDS: Record<string, string> = {
     email: "Email",
     company: "Company",
     phone: "Phone",
+    lifecycle_stage: "Lifecycle stage",
+    lead_status: "Lead status",
+    opted_out: "Opted out",
+    owner: "Owner",
 };
 
 // The Warmbly contact fields a CRM property can map to (email is the match key).
 export const MAPPABLE_FIELDS = ["first_name", "last_name", "company", "phone"];
+
+export function mappableFieldsFor(provider: string): string[] {
+    if (provider === "twenty") {
+        return ["first_name", "last_name", "company", "phone", "lifecycle_stage", "lead_status", "opted_out", "owner"];
+    }
+    return MAPPABLE_FIELDS;
+}
 
 export function warmblyFieldLabel(key: string): string {
     if (key.startsWith("custom:")) return key.slice("custom:".length);

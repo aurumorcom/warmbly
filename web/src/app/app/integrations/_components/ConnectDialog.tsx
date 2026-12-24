@@ -43,6 +43,22 @@ interface FieldDef {
 
 // Credential fields for non-OAuth providers only. OAuth providers never paste.
 const FIELDS_BY_PROVIDER: Record<string, FieldDef[]> = {
+    twenty: [
+        {
+            key: "origin",
+            label: "Twenty API origin",
+            placeholder: "https://crm.example.com",
+            required: true,
+            helper: "Use the HTTPS origin of the Twenty workspace, without a path, query string or fragment.",
+        },
+        {
+            key: "api_key",
+            label: "Twenty API key",
+            type: "password",
+            required: true,
+            helper: "Use a workspace-scoped key with read access to People and metadata. It is checked before being encrypted and stored.",
+        },
+    ],
     companyenrich: [{ key: "api_key", label: "CompanyEnrich API key", type: "password", required: true, helper: "Copy your API key from app.companyenrich.com. Connecting checks your key for free; research and enrichment requests can use credits." }],
     apollo: [
         {
@@ -140,6 +156,7 @@ const FIELDS_BY_PROVIDER: Record<string, FieldDef[]> = {
 
 // What to do right after connecting, said in one line.
 const NEXT_STEP: Record<string, string> = {
+    twenty: "Finish the CRM setup: People sync, field mapping, and rules.",
     slack: "Mention @Warmbly in any channel or message it to ask about your outreach. Pick where notifications and inbox replies go in setup.",
     hubspot: "Finish the CRM setup: what syncs, and in which direction.",
     pipedrive: "Finish the CRM setup: what syncs, and in which direction.",
@@ -185,6 +202,7 @@ const secondaryBtn =
 export default function ConnectDialog({
     entry,
     existing,
+    replacing,
     onClose,
     onConnected,
     onSetup,
@@ -192,6 +210,8 @@ export default function ConnectDialog({
     entry: IntegrationCatalogEntry;
     // This provider's connections in the workspace.
     existing: IntegrationConnection[];
+    // When reconnecting an existing credential connection, preserve its label so it replaces in place.
+    replacing?: IntegrationConnection;
     onClose: () => void;
     onConnected: (c: IntegrationConnection) => void;
     // The connected screen's main button, or an inbound URL that must be shown now.
@@ -202,7 +222,7 @@ export default function ConnectDialog({
     const startOAuth = useStartIntegrationOAuth();
     const finishOAuth = useFinishIntegrationOAuth();
 
-    const [phase, setPhase] = React.useState<Phase>("overview");
+    const [phase, setPhase] = React.useState<Phase>(replacing ? "credentials" : "overview");
     const [direction, setDirection] = React.useState<1 | -1>(1);
     const [config, setConfig] = React.useState<Record<string, string>>({});
     const [busy, setBusy] = React.useState(false);
@@ -293,7 +313,8 @@ export default function ConnectDialog({
         setBusy(true);
         setError(null);
         try {
-            const conn = await connect.mutateAsync({ provider: entry.provider, label: freeLabel(entry.name, existing), config });
+            const label = replacing?.label || freeLabel(entry.name, existing);
+            const conn = await connect.mutateAsync({ provider: entry.provider, label, config });
             if (alive.current) finish(conn);
         } catch (err: unknown) {
             if (alive.current) setError(errMessage(err) ?? `Could not connect ${entry.name}.`);

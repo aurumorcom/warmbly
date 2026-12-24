@@ -978,9 +978,13 @@ function DealDialog({
                             </div>
                             {stagesClose && editing && (
                                 <p className="-mt-1 text-[11px] leading-relaxed text-slate-500">
-                                    {wonStage || lostStage
-                                        ? `In HubSpot, won and lost are deal stages. Won moves the deal to "${wonStage?.name ?? "Closed won"}", lost to "${lostStage?.name ?? "Closed lost"}".`
-                                        : "In HubSpot, won and lost are deal stages. This pipeline has no closed stage to move the deal to."}
+                                    {crm.id === "twenty"
+                                        ? wonStage
+                                            ? `In Twenty, marking a deal won moves it to "${wonStage.name}". Marking a deal lost is not supported from Warmbly.`
+                                            : "In Twenty, marking a deal won uses a closed won stage. Marking a deal lost is not supported from Warmbly."
+                                        : wonStage || lostStage
+                                          ? `In HubSpot, won and lost are deal stages. Won moves the deal to "${wonStage?.name ?? "Closed won"}", lost to "${lostStage?.name ?? "Closed lost"}".`
+                                          : "In HubSpot, won and lost are deal stages. This pipeline has no closed stage to move the deal to."}
                                 </p>
                             )}
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">

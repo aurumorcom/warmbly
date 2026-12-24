@@ -3,6 +3,7 @@
 // generic so the UI can dig in without round-trips to the type system.
 
 export type IntegrationProvider =
+    | "twenty"
     | "hubspot"
     | "salesforce"
     | "pipedrive"
@@ -171,6 +172,7 @@ export type IntegrationAction =
     | "discord.notify"
     | "hubspot.upsert_contact"
     | "pipedrive.upsert_person"
+    | "twenty.upsert_person"
     | "salesforce.upsert_contact"
     | "close.upsert_lead"
     | "webhook.ping"
@@ -347,6 +349,8 @@ export function defaultActionForProvider(provider: IntegrationProvider): Integra
             return "hubspot.upsert_contact";
         case "pipedrive":
             return "pipedrive.upsert_person";
+        case "twenty":
+            return "twenty.upsert_person";
         case "salesforce":
             return "salesforce.upsert_contact";
         case "close":
@@ -362,12 +366,14 @@ export function defaultActionForProvider(provider: IntegrationProvider): Integra
 export const PUSHABLE_PROVIDERS: IntegrationProvider[] = [
     "hubspot",
     "pipedrive",
+    "twenty",
     "salesforce",
     "close",
 ];
 
 // Display names for providers, used by contextual menus that list connections.
 export const PROVIDER_LABELS: Record<IntegrationProvider, string> = {
+    twenty: "Twenty",
     hubspot: "HubSpot",
     salesforce: "Salesforce",
     pipedrive: "Pipedrive",

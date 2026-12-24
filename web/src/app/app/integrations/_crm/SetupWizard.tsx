@@ -1,4 +1,4 @@
-// CRM setup (HubSpot or Pipedrive): five short steps, each pre-filled with a
+// CRM setup (HubSpot, Pipedrive or Twenty): five short steps, each pre-filled with a
 // sensible default so "Looks good" all the way through is a complete setup. The
 // switch happens at the end of step one, because the remaining steps need the
 // CRM's own users, stages and properties; every step after it saves as you go.
@@ -63,7 +63,8 @@ type StepKey = "switch" | "contacts" | "people" | "activity" | "rules";
 
 function steps(crm: CrmInfo): { key: StepKey; label: string; title: string; description: string }[] {
     const pd = crm.id === "pipedrive";
-    return [
+    const tw = crm.id === "twenty";
+    const list: { key: StepKey; label: string; title: string; description: string }[] = [
         {
             key: "switch",
             label: crm.name,
@@ -72,8 +73,8 @@ function steps(crm: CrmInfo): { key: StepKey; label: string; title: string; desc
         },
         {
             key: "contacts",
-            label: pd ? "People" : "Contacts",
-            title: pd ? "People and fields" : "Contacts and fields",
+            label: pd || tw ? "People" : "Contacts",
+            title: pd || tw ? "People and fields" : "Contacts and fields",
             description: `How Warmbly contacts and ${crm.name} ${crm.words.contacts} stay in step.`,
         },
         {
@@ -82,21 +83,24 @@ function steps(crm: CrmInfo): { key: StepKey; label: string; title: string; desc
             title: "Match your team",
             description: `${crm.name} users are matched to workspace members by email, so owners and assignees line up on both sides.`,
         },
-        {
+    ];
+    if (!tw) {
+        list.push({
             key: "activity",
             label: "Activity",
             title: `What shows up in ${crm.name}`,
             description: pd
                 ? "Choose which Warmbly events are logged as activities on the Pipedrive person."
                 : "Choose which Warmbly events are logged on the HubSpot contact timeline.",
-        },
-        {
-            key: "rules",
-            label: "Rules",
-            title: "Rules",
-            description: `What a good reply does in ${crm.name}, and when ${crm.name} should stop a campaign.`,
-        },
-    ];
+        });
+    }
+    list.push({
+        key: "rules",
+        label: "Rules",
+        title: "Rules",
+        description: `What a good reply does in ${crm.name}, and when ${crm.name} should stop a campaign.`,
+    });
+    return list;
 }
 
 const CHANGES: Record<ExternalCrm, string[]> = {
@@ -113,6 +117,12 @@ const CHANGES: Record<ExternalCrm, string[]> = {
         "Owner, label and organization show on every contact and inbox thread.",
         "Campaigns stop for a person when a deal opens or they are labeled a customer in Pipedrive.",
         "People can be imported straight from saved Pipedrive filters.",
+    ],
+    twenty: [
+        "People, Companies, Opportunities, Tasks and Notes sync via HMAC webhooks and resumable 5-minute pulls.",
+        "Email and calendar activity remain owned by Twenty's native integrations.",
+        "Explicit People pushes and the twenty.upsert_person automation action update only changed mapped fields.",
+        "A blocked or disconnected target refuses writes instead of falling back to Warmbly's native CRM.",
     ],
 };
 
@@ -139,11 +149,19 @@ export default function SetupWizard({
     const oauth = useCrmOAuth();
 
     const switched = settings.provider === crm.id;
-    // Another connected CRM the workspace runs on now, which the switch replaces.
-    const replacing = settings.provider !== "native" && settings.provider !== crm.id ? CRM_INFO[settings.provider] : null;
-    const [connectionId, setConnectionId] = React.useState(
-        () => settings.connection_id ?? (connections.find((c) => c.status === "connected") ?? connections[0])?.id ?? "",
-    );
+    // Another supported write-through CRM the workspace runs on now.
+    const replacing =
+        settings.provider !== "native" &&
+        settings.provider !== crm.id &&
+        (settings.provider === "hubspot" || settings.provider === "pipedrive" || settings.provider === "twenty")
+            ? CRM_INFO[settings.provider]
+            : null;
+    const [connectionId, setConnectionId] = React.useState(() => {
+        if (settings.connection_id && connections.some((c) => c.id === settings.connection_id)) {
+            return settings.connection_id;
+        }
+        return (connections.find((c) => c.status === "connected") ?? connections[0])?.id ?? "";
+    });
     const connection = connections.find((c) => c.id === connectionId);
 
     const [step, setStep] = React.useState(switched ? 1 : 0);
@@ -597,7 +615,9 @@ function SwitchStep({
                     <p className="text-[12px] text-amber-800 leading-relaxed flex-1">
                         {crm.id === "pipedrive"
                             ? "Pipedrive needs a few more permissions for CRM mode (deals, people, activities and users). Reconnect to grant them, then switch."
-                            : "HubSpot needs a few more permissions for CRM mode (deals, companies and owners). Reconnect to grant them, then switch."}
+                            : crm.id === "twenty"
+                              ? "Twenty needs a valid workspace-scoped API key with People, metadata, and workspace member permissions. Reconnect to update it, then switch."
+                              : "HubSpot needs a few more permissions for CRM mode (deals, companies and owners). Reconnect to grant them, then switch."}
                     </p>
                     <button
                         type="button"

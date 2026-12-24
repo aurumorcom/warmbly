@@ -22,8 +22,8 @@ import (
 	"github.com/warmbly/warmbly/internal/models"
 )
 
-// CRM mode: which CRM the workspace runs on (Warmbly's own, HubSpot or
-// Pipedrive), and the connected side of it.
+// CRM mode: which CRM the workspace runs on (Warmbly's own, HubSpot,
+// Pipedrive or Twenty), and the connected side of it.
 
 func (h *Handler) crmReady(c *gin.Context) (uuid.UUID, bool) {
 	orgID := middleware.GetOrganizationID(c)
@@ -646,6 +646,48 @@ func (h *Handler) PipedriveWebhook(c *gin.Context) {
 		c.Status(http.StatusGone)
 	case err != nil:
 		c.Status(http.StatusBadRequest)
+	default:
+		c.Status(http.StatusNoContent)
+	}
+}
+
+// TwentyWebhook receives an HMAC-SHA256 signed Twenty workspace webhook.
+func (h *Handler) TwentyWebhook(c *gin.Context) {
+	if h.Twenty == nil {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	connID, err := uuid.Parse(c.Param("connectionId"))
+	if err != nil {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
+	if err != nil {
+		c.Status(http.StatusBadRequest)
+		return
+	}
+	if !h.Twenty.VerifyWebhook(
+		c.Request.Context(),
+		connID,
+		c.GetHeader("X-Twenty-Webhook-Timestamp"),
+		c.GetHeader("X-Twenty-Webhook-Signature"),
+		c.GetHeader("X-Twenty-Webhook-Nonce"),
+		body,
+	) {
+		c.Status(http.StatusUnauthorized)
+		return
+	}
+	live, err := h.Twenty.HandleWebhook(c.Request.Context(), connID, body)
+	switch {
+	case !live:
+		c.Status(http.StatusGone)
+	case err != nil:
+		if strings.HasPrefix(err.Error(), "decode twenty webhook:") {
+			c.Status(http.StatusBadRequest)
+		} else {
+			c.Status(http.StatusInternalServerError)
+		}
 	default:
 		c.Status(http.StatusNoContent)
 	}

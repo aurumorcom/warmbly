@@ -29,8 +29,8 @@ import { useProviderPipelines } from "./hooks";
 import { MultiPicker, SearchSelect } from "./pickers";
 import {
     type ConfigPatch,
-    MAPPABLE_FIELDS,
     directionOptions,
+    mappableFieldsFor,
     errMessage,
     humanize,
     warmblyFieldLabel,
@@ -102,6 +102,7 @@ function ToggleSetting({
 export function ContactsEditor({ config, patch, disabled }: { config: CRMProviderConfig; patch: ConfigPatch; disabled?: boolean }) {
     const crm = usePageCrm();
     const pd = crm.id === "pipedrive";
+    const tw = crm.id === "twenty";
     return (
         <div className="space-y-3.5">
             <ToggleSetting
@@ -111,17 +112,19 @@ export function ContactsEditor({ config, patch, disabled }: { config: CRMProvide
                 onChange={(v) => patch((c) => ({ ...c, create_contacts: v }))}
                 disabled={disabled}
             />
-            <ToggleSetting
-                title={pd ? "Create organizations" : "Create companies"}
-                description={
-                    pd
-                        ? "New people are linked to the Pipedrive organization named after their company (or their email domain), created if it does not exist."
-                        : "New contacts are associated with a HubSpot company from their email domain, created if it does not exist."
-                }
-                value={config.create_companies}
-                onChange={(v) => patch((c) => ({ ...c, create_companies: v }))}
-                disabled={disabled}
-            />
+            {!tw && (
+                <ToggleSetting
+                    title={pd ? "Create organizations" : "Create companies"}
+                    description={
+                        pd
+                            ? "New people are linked to the Pipedrive organization named after their company (or their email domain), created if it does not exist."
+                            : "New contacts are associated with a HubSpot company from their email domain, created if it does not exist."
+                    }
+                    value={config.create_companies}
+                    onChange={(v) => patch((c) => ({ ...c, create_companies: v }))}
+                    disabled={disabled}
+                />
+            )}
         </div>
     );
 }
@@ -155,7 +158,7 @@ export function FieldMappingTable({
     );
     const rows = Object.entries(config.field_map).filter(([k]) => k !== "email");
     const available: SelectOption[] = [
-        ...MAPPABLE_FIELDS.filter((f) => !(f in config.field_map)).map((f) => ({ value: f, label: warmblyFieldLabel(f), group: "Contact" })),
+        ...mappableFieldsFor(crm.id).filter((f) => !(f in config.field_map)).map((f) => ({ value: f, label: warmblyFieldLabel(f), group: "Contact" })),
         ...customKeys
             .filter((k) => !(`custom:${k}` in config.field_map))
             .map((k) => ({ value: `custom:${k}`, label: k, group: "Custom fields" })),
@@ -233,7 +236,7 @@ export function FieldMappingTable({
                     <ArrowLeftRightIcon className="w-3 h-3 text-slate-300 hidden sm:block" />
                     <span className="text-[12px] text-slate-600">Email</span>
                     <span className="text-[11px] text-slate-400 basis-full sm:basis-auto sm:col-span-2">
-                        {crm.id === "pipedrive" ? "People" : "Contacts"} are matched by email
+                        {crm.id === "pipedrive" || crm.id === "twenty" ? "People" : "Contacts"} are matched by email
                     </span>
                 </div>
                 {rows.map(([field, prop]) => {
@@ -411,7 +414,9 @@ export function WarmblyPropertiesEditor({ config, patch, disabled }: { config: C
             description={
                 crm.id === "pipedrive"
                     ? "Adds Warmbly fields to Pipedrive people: Warmbly status, last campaign, last contacted, last replied, last opened, last clicked, reply intent and an Open in Warmbly link. Use them in Pipedrive filters, reports and automations. Adding the fields needs a Pipedrive admin or the contact fields permission."
-                    : "Adds a Warmbly property group to HubSpot contacts: Warmbly status, last campaign, last contacted, last replied, last opened, last clicked, reply intent, unsubscribed and an Open in Warmbly link. Use them in HubSpot views, lists and workflows."
+                    : crm.id === "twenty"
+                      ? "Syncs explicit field bindings between Warmbly contacts and Twenty People."
+                      : "Adds a Warmbly property group to HubSpot contacts: Warmbly status, last campaign, last contacted, last replied, last opened, last clicked, reply intent, unsubscribed and an Open in Warmbly link. Use them in HubSpot views, lists and workflows."
             }
             value={config.write_properties}
             onChange={(v) => patch((c) => ({ ...c, write_properties: v }))}
@@ -559,9 +564,10 @@ export function ExitRulesEditor({
     metadata?: CRMMetadata;
     disabled?: boolean;
 }) {
-    const crm = usePageCrm();
-    const pd = crm.id === "pipedrive";
-    const e = config.exit_rules;
+       const crm = usePageCrm();
+       const pd = crm.id === "pipedrive";
+       const tw = crm.id === "twenty";
+       const e = config.exit_rules;
     const set = (next: Partial<CRMProviderConfig["exit_rules"]>) => patch((c) => ({ ...c, exit_rules: { ...c.exit_rules, ...next } }));
     return (
         <div className="space-y-3.5">
@@ -589,11 +595,13 @@ export function ExitRulesEditor({
                 }
             />
             <ToggleSetting
-                title={pd ? "They unsubscribe in Pipedrive" : "They opt out of email in HubSpot"}
+                title={pd ? "They unsubscribe in Pipedrive" : tw ? "They opt out of email in Twenty" : "They opt out of email in HubSpot"}
                 description={
                     pd
                         ? "An unsubscribe recorded by Pipedrive Campaigns stops Warmbly too."
-                        : "An unsubscribe recorded in HubSpot stops Warmbly too."
+                        : tw
+                          ? "An opt-out recorded in Twenty stops Warmbly too."
+                          : "An unsubscribe recorded in HubSpot stops Warmbly too."
                 }
                 value={e.opted_out}
                 onChange={(v) => set({ opted_out: v })}
@@ -616,6 +624,7 @@ export function GuardsEditor({
 }) {
     const crm = usePageCrm();
     const pd = crm.id === "pipedrive";
+    const tw = crm.id === "twenty";
     const g = config.guards;
     const set = (next: Partial<CRMProviderConfig["guards"]>) => patch((c) => ({ ...c, guards: { ...c.guards, ...next } }));
     return (
@@ -655,7 +664,7 @@ export function GuardsEditor({
                 disabled={disabled}
             />
             <ToggleSetting
-                title={pd ? "Unsubscribed in Pipedrive" : "Opted out of email in HubSpot"}
+                title={pd ? "Unsubscribed in Pipedrive" : tw ? "Opted out of email in Twenty" : "Opted out of email in HubSpot"}
                 description="Respects unsubscribes collected outside Warmbly."
                 value={g.skip_opted_out}
                 onChange={(v) => set({ skip_opted_out: v })}

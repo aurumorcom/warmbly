@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/warmbly/warmbly/internal/models"
@@ -28,17 +29,23 @@ type CRMProviderRepository interface {
 	GetLinkByLocal(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, objectType string, localID uuid.UUID) (*models.CRMExternalLink, error)
 	GetLinkByExternal(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, objectType, externalID string) (*models.CRMExternalLink, error)
 	LinksForLocal(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, objectType string, ids []uuid.UUID) (map[uuid.UUID]models.CRMExternalLink, error)
+	LinksForExternal(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, objectType string, externalIDs []string) (map[string]models.CRMExternalLink, error)
 	ListLinks(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, objectType string) ([]models.CRMExternalLink, error)
 	UpsertLink(ctx context.Context, l *models.CRMExternalLink) error
+	UpsertLinkTx(ctx context.Context, tx pgx.Tx, l *models.CRMExternalLink) error
 	ClaimLink(ctx context.Context, l *models.CRMExternalLink) error
 	DeleteLinkByLocal(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, objectType string, localID uuid.UUID) error
 
 	GetContactRecord(ctx context.Context, orgID, contactID uuid.UUID, provider models.CRMProvider) (*models.CRMContactRecord, error)
+	GetContactRecordsByIDsTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, provider models.CRMProvider, contactIDs []uuid.UUID) (map[uuid.UUID]*models.CRMContactRecord, error)
 	GetContactRecordByExternal(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, externalID string) (*models.CRMContactRecord, error)
 	UpsertContactRecord(ctx context.Context, rec *models.CRMContactRecord) error
+	UpsertContactRecordTx(ctx context.Context, tx pgx.Tx, rec *models.CRMContactRecord) error
 	DeleteContactRecord(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, externalID string) error
+	DeleteContactRecordTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, provider models.CRMProvider, externalID string) error
 	ContactIDsByEmail(ctx context.Context, orgID uuid.UUID, emails []string) (map[string]uuid.UUID, error)
 	UpdateContactFields(ctx context.Context, orgID, contactID uuid.UUID, fields map[string]string, custom map[string]string) error
+	UpdateContactFieldsTx(ctx context.Context, tx pgx.Tx, orgID, contactID uuid.UUID, fields map[string]string, custom map[string]string) error
 	MailboxUser(ctx context.Context, orgID, emailAccountID uuid.UUID) (*uuid.UUID, error)
 	CampaignName(ctx context.Context, orgID, campaignID uuid.UUID) (string, error)
 	CampaignOptions(ctx context.Context, orgID uuid.UUID, query string, limit int) ([]CampaignOption, error)
@@ -63,6 +70,38 @@ type CRMProviderRepository interface {
 	PurgeJobs(ctx context.Context) error
 	SyncHealth(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider) (*models.CRMSyncHealth, error)
 
+	// Twenty state is target-bound and generation-fenced; implementations live in
+	// pg_twenty.go so the established CRM mirror contract stays provider-neutral.
+	GetTwentyTarget(ctx context.Context, orgID uuid.UUID) (*models.TwentyTargetBinding, error)
+	PutTwentyTarget(ctx context.Context, target *models.TwentyTargetBinding) error
+	ActivateTwentyTarget(ctx context.Context, orgID, connectionID uuid.UUID, workspaceID, origin string) (*models.TwentyTargetBinding, error)
+	BlockTwentyTarget(ctx context.Context, orgID uuid.UUID, generation int64) error
+	PrepareTwentyOperation(ctx context.Context, orgID uuid.UUID, generation, configurationRevision int64, objectKind string, localOperationID uuid.UUID) (*models.TwentyOperation, error)
+	FindLatestTwentyOperation(ctx context.Context, orgID uuid.UUID, objectKind string, localOperationID uuid.UUID) (*models.TwentyOperation, error)
+	AdvanceTwentyOperation(ctx context.Context, orgID, operationID uuid.UUID, generation, configurationRevision int64, from, to models.TwentyOperationState, externalID *uuid.UUID, phase, errorCode string) (bool, error)
+	ClaimTwentyOperation(ctx context.Context, operationID, claimToken uuid.UUID, lease time.Duration) (bool, error)
+	ReleaseTwentyOperationClaim(ctx context.Context, operationID, claimToken uuid.UUID) error
+	GetTwentyCheckpoint(ctx context.Context, orgID uuid.UUID, generation int64, objectKind string) (*models.TwentyPullCheckpoint, error)
+	ClaimTwentyCheckpoint(ctx context.Context, checkpoint *models.TwentyPullCheckpoint, lease time.Duration) (uuid.UUID, bool, error)
+	SaveTwentyCheckpoint(ctx context.Context, checkpoint *models.TwentyPullCheckpoint, leaseToken uuid.UUID) (bool, error)
+	WithTwentyCheckpoint(ctx context.Context, checkpoint *models.TwentyPullCheckpoint, leaseToken uuid.UUID, mirror TwentyCheckpointMirror) (bool, error)
+	CreateTwentyCutoverRun(ctx context.Context, run *models.TwentyCutoverRun) error
+	GetTwentyCutoverRun(ctx context.Context, orgID, runID uuid.UUID) (*models.TwentyCutoverRun, error)
+	GetActiveTwentyCutoverRun(ctx context.Context, orgID uuid.UUID) (*models.TwentyCutoverRun, error)
+	UpdateTwentyCutoverRunState(ctx context.Context, orgID, runID uuid.UUID, from, to models.TwentyCutoverState, counts map[string]int64, lastErr string) (bool, error)
+	ActivateTwentyCutoverTx(ctx context.Context, orgID, runID, connectionID uuid.UUID, workspaceID, origin string, expectedSettingsUpdated *time.Time, settings *CRMSettingsRow) (*models.TwentyTargetBinding, error)
+	SwitchTwentyToNativeTx(ctx context.Context, orgID uuid.UUID, generation int64, settings *CRMSettingsRow) error
+	UpsertTwentyStageRow(ctx context.Context, row *models.TwentyCutoverStageRow) error
+	ListTwentyStageRows(ctx context.Context, orgID, runID uuid.UUID, objectKind string, limit int) ([]models.TwentyCutoverStageRow, error)
+	UpsertTwentyRelationLink(ctx context.Context, link *models.TwentyRelationLink) error
+	UpsertTwentyRelationLinkTx(ctx context.Context, tx pgx.Tx, link *models.TwentyRelationLink) error
+	ArchiveTwentyRelationLink(ctx context.Context, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) error
+	ArchiveTwentyRelationLinkTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) error
+	ArchiveStaleTwentyRelationLinksTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, generation int64, kind string, keepEdgeIDs []uuid.UUID) error
+	ArchiveStaleTwentyRelationLinksBeforeTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, generation int64, kind string, before time.Time) error
+	TwentyRelationParentByEdge(ctx context.Context, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) (uuid.UUID, error)
+	ListTwentyRelationLinks(ctx context.Context, orgID uuid.UUID, generation int64, kind string, parentRemoteID uuid.UUID) ([]models.TwentyRelationLink, error)
+
 	GetCursor(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, objectType string) (*time.Time, error)
 	SetCursor(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, objectType string, at *time.Time, runErr string) error
 
@@ -71,9 +110,13 @@ type CRMProviderRepository interface {
 	PruneStages(ctx context.Context, orgID, pipelineID uuid.UUID, provider models.CRMProvider, keepExternal []string) error
 	PrunePipelines(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, keepExternal []string) error
 	MirrorDeal(ctx context.Context, in *MirrorDeal) (uuid.UUID, bool, error)
+	MirrorDealTx(ctx context.Context, tx pgx.Tx, in *MirrorDeal) (uuid.UUID, bool, error)
 	MirrorTask(ctx context.Context, in *MirrorTask) (uuid.UUID, bool, error)
+	MirrorTaskTx(ctx context.Context, tx pgx.Tx, in *MirrorTask) (uuid.UUID, bool, error)
 	MirrorNote(ctx context.Context, in *MirrorNote) (uuid.UUID, bool, error)
+	MirrorNoteTx(ctx context.Context, tx pgx.Tx, in *MirrorNote) (uuid.UUID, bool, error)
 	DeleteMirrored(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, objectType, externalID string) error
+	DeleteMirroredTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, provider models.CRMProvider, objectType, externalID string) error
 	OpenDealContactIDs(ctx context.Context, orgID uuid.UUID, contactIDs []uuid.UUID) (map[uuid.UUID]bool, error)
 	MoveDeal(ctx context.Context, orgID, dealID, pipelineID, stageID uuid.UUID) error
 
@@ -199,11 +242,17 @@ func decodeCRMConfig(provider models.CRMProvider, raw []byte) (models.CRMProvide
 }
 
 func (r *crmProviderRepository) UpsertSettings(ctx context.Context, row *CRMSettingsRow) error {
+	return upsertSettings(ctx, r.db, row)
+}
+
+func upsertSettings(ctx context.Context, db interface {
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+}, row *CRMSettingsRow) error {
 	raw, err := json.Marshal(row.Config)
 	if err != nil {
 		return err
 	}
-	_, err = r.db.Exec(ctx, `
+	_, err = db.Exec(ctx, `
 		INSERT INTO crm_settings (organization_id, provider, connection_id, config, setup_completed_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, NOW())
 		ON CONFLICT (organization_id) DO UPDATE
@@ -355,6 +404,27 @@ func (r *crmProviderRepository) LinksForLocal(ctx context.Context, orgID uuid.UU
 	return out, rows.Err()
 }
 
+func (r *crmProviderRepository) LinksForExternal(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, objectType string, externalIDs []string) (map[string]models.CRMExternalLink, error) {
+	out := map[string]models.CRMExternalLink{}
+	if len(externalIDs) == 0 {
+		return out, nil
+	}
+	rows, err := r.db.Query(ctx, `SELECT `+linkCols+` FROM crm_external_links
+		WHERE organization_id = $1 AND provider = $2 AND object_type = $3 AND external_id = ANY($4)`, orgID, provider, objectType, externalIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		l, err := scanLink(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[l.ExternalID] = *l
+	}
+	return out, rows.Err()
+}
+
 func (r *crmProviderRepository) ListLinks(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, objectType string) ([]models.CRMExternalLink, error) {
 	rows, err := r.db.Query(ctx, `SELECT `+linkCols+` FROM crm_external_links
 		WHERE organization_id = $1 AND provider = $2 AND object_type = $3`, orgID, provider, objectType)
@@ -375,6 +445,10 @@ func (r *crmProviderRepository) ListLinks(ctx context.Context, orgID uuid.UUID, 
 
 func (r *crmProviderRepository) UpsertLink(ctx context.Context, l *models.CRMExternalLink) error {
 	return upsertLink(ctx, r.db, l)
+}
+
+func (r *crmProviderRepository) UpsertLinkTx(ctx context.Context, tx pgx.Tx, l *models.CRMExternalLink) error {
+	return upsertLink(ctx, tx, l)
 }
 
 func upsertLink(ctx context.Context, db interface {
@@ -463,6 +537,36 @@ func (r *crmProviderRepository) GetContactRecord(ctx context.Context, orgID, con
 	return rec, err
 }
 
+func (r *crmProviderRepository) GetContactRecordsByIDsTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, provider models.CRMProvider, contactIDs []uuid.UUID) (map[uuid.UUID]*models.CRMContactRecord, error) {
+	out := make(map[uuid.UUID]*models.CRMContactRecord, len(contactIDs))
+	if len(contactIDs) == 0 {
+		return out, nil
+	}
+	var (
+		rows pgx.Rows
+		err  error
+	)
+	const query = `SELECT ` + contactRecordCols + ` FROM crm_contact_records
+		WHERE organization_id = $1 AND provider = $2 AND contact_id = ANY($3)`
+	if tx != nil {
+		rows, err = tx.Query(ctx, query, orgID, provider, contactIDs)
+	} else {
+		rows, err = r.db.Query(ctx, query, orgID, provider, contactIDs)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		rec, err := scanContactRecord(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[rec.ContactID] = rec
+	}
+	return out, rows.Err()
+}
+
 func (r *crmProviderRepository) GetContactRecordByExternal(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, externalID string) (*models.CRMContactRecord, error) {
 	rec, err := scanContactRecord(r.db.QueryRow(ctx, `SELECT `+contactRecordCols+` FROM crm_contact_records
 		WHERE organization_id = $1 AND provider = $2 AND external_id = $3`, orgID, provider, externalID))
@@ -473,16 +577,23 @@ func (r *crmProviderRepository) GetContactRecordByExternal(ctx context.Context, 
 }
 
 func (r *crmProviderRepository) UpsertContactRecord(ctx context.Context, rec *models.CRMContactRecord) error {
-	props := rec.Properties
-	if props == nil {
-		props = map[string]string{}
-	}
-	raw, _ := json.Marshal(props)
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := r.UpsertContactRecordTx(ctx, tx, rec); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (r *crmProviderRepository) UpsertContactRecordTx(ctx context.Context, tx pgx.Tx, rec *models.CRMContactRecord) error {
+	props := rec.Properties
+	if props == nil {
+		props = map[string]string{}
+	}
+	raw, _ := json.Marshal(props)
 	// A provider record re-pointed at another contact (a merge in the
 	// provider) moves rather than conflicts.
 	if _, err := tx.Exec(ctx, `DELETE FROM crm_contact_records
@@ -490,7 +601,7 @@ func (r *crmProviderRepository) UpsertContactRecord(ctx context.Context, rec *mo
 		rec.OrganizationID, rec.Provider, rec.ExternalID, rec.ContactID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `
+	_, err := tx.Exec(ctx, `
 		INSERT INTO crm_contact_records (organization_id, contact_id, provider, external_id, owner_external_id,
 			lifecycle_stage, lead_status, company_external_id, company_name, company_domain, opted_out, properties,
 			external_updated_at, synced_at)
@@ -503,15 +614,22 @@ func (r *crmProviderRepository) UpsertContactRecord(ctx context.Context, rec *mo
 		    company_domain = EXCLUDED.company_domain, opted_out = EXCLUDED.opted_out,
 		    properties = EXCLUDED.properties, external_updated_at = EXCLUDED.external_updated_at, synced_at = NOW()`,
 		rec.OrganizationID, rec.ContactID, rec.Provider, rec.ExternalID, rec.OwnerExternalID, rec.LifecycleStage,
-		rec.LeadStatus, rec.CompanyExternalID, rec.CompanyName, rec.CompanyDomain, rec.OptedOut, raw, rec.ExternalUpdatedAt); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+		rec.LeadStatus, rec.CompanyExternalID, rec.CompanyName, rec.CompanyDomain, rec.OptedOut, raw, rec.ExternalUpdatedAt)
+	return err
 }
 
 func (r *crmProviderRepository) DeleteContactRecord(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, externalID string) error {
-	_, err := r.db.Exec(ctx, `DELETE FROM crm_contact_records WHERE organization_id = $1 AND provider = $2 AND external_id = $3`,
-		orgID, provider, externalID)
+	return r.DeleteContactRecordTx(ctx, nil, orgID, provider, externalID)
+}
+
+func (r *crmProviderRepository) DeleteContactRecordTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, provider models.CRMProvider, externalID string) error {
+	const q = `DELETE FROM crm_contact_records WHERE organization_id = $1 AND provider = $2 AND external_id = $3`
+	var err error
+	if tx != nil {
+		_, err = tx.Exec(ctx, q, orgID, provider, externalID)
+	} else {
+		_, err = r.db.Exec(ctx, q, orgID, provider, externalID)
+	}
 	return err
 }
 
@@ -546,6 +664,16 @@ func (r *crmProviderRepository) ContactIDsByEmail(ctx context.Context, orgID uui
 // UpdateContactFields writes provider values onto a Warmbly contact: the
 // standard columns named in fields and keys merged into custom_fields.
 func (r *crmProviderRepository) UpdateContactFields(ctx context.Context, orgID, contactID uuid.UUID, fields map[string]string, custom map[string]string) error {
+	return updateContactFields(ctx, r.db, orgID, contactID, fields, custom)
+}
+
+func (r *crmProviderRepository) UpdateContactFieldsTx(ctx context.Context, tx pgx.Tx, orgID, contactID uuid.UUID, fields map[string]string, custom map[string]string) error {
+	return updateContactFields(ctx, tx, orgID, contactID, fields, custom)
+}
+
+func updateContactFields(ctx context.Context, db interface {
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+}, orgID, contactID uuid.UUID, fields map[string]string, custom map[string]string) error {
 	cols := map[string]string{"first_name": "first_name", "last_name": "last_name", "company": "company", "phone": "phone"}
 	sets := []string{}
 	args := []any{orgID, contactID}
@@ -576,7 +704,7 @@ func (r *crmProviderRepository) UpdateContactFields(ctx context.Context, orgID, 
 		}
 		changed = append(changed, col+" IS DISTINCT FROM "+val)
 	}
-	_, err := r.db.Exec(ctx, `UPDATE contacts SET `+strings.Join(sets, ", ")+`, updated_at = NOW()
+	_, err := db.Exec(ctx, `UPDATE contacts SET `+strings.Join(sets, ", ")+`, updated_at = NOW()
 		WHERE organization_id = $1 AND id = $2 AND (`+strings.Join(changed, " OR ")+`)`, args...)
 	return err
 }
@@ -1191,6 +1319,17 @@ func (r *crmProviderRepository) MirrorDeal(ctx context.Context, in *MirrorDeal) 
 		return uuid.Nil, false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	localID, created, err := r.MirrorDealTx(ctx, tx, in)
+	if err != nil {
+		return uuid.Nil, false, err
+	}
+	return localID, created, tx.Commit(ctx)
+}
+
+func (r *crmProviderRepository) MirrorDealTx(ctx context.Context, tx pgx.Tx, in *MirrorDeal) (uuid.UUID, bool, error) {
+	if tx == nil {
+		return r.MirrorDeal(ctx, in)
+	}
 	if err := lockExternal(ctx, tx, in.OrganizationID, models.CRMObjectDeal, in.ExternalID); err != nil {
 		return uuid.Nil, false, err
 	}
@@ -1207,7 +1346,7 @@ func (r *crmProviderRepository) MirrorDeal(ctx context.Context, in *MirrorDeal) 
 	}
 	var localID uuid.UUID
 	created := false
-	err = tx.QueryRow(ctx, `SELECT local_id FROM crm_external_links
+	err := tx.QueryRow(ctx, `SELECT local_id FROM crm_external_links
 		WHERE organization_id = $1 AND provider = $2 AND object_type = 'deal' AND external_id = $3`,
 		in.OrganizationID, in.Provider, in.ExternalID).Scan(&localID)
 	insert := func() error {
@@ -1229,14 +1368,16 @@ func (r *crmProviderRepository) MirrorDeal(ctx context.Context, in *MirrorDeal) 
 		return uuid.Nil, false, err
 	default:
 		tag, err := tx.Exec(ctx, `
-			UPDATE deals SET pipeline_id = $3, stage_id = $4, contact_id = COALESCE($5, contact_id), name = $6,
+			UPDATE deals SET pipeline_id = $3, stage_id = $4,
+				contact_id = CASE WHEN $14::boolean THEN $5 ELSE COALESCE($5, contact_id) END,
+				name = $6,
 				value = $7, currency = $8, status = $9::text::deal_status, expected_close_date = $10,
 				won_at = CASE WHEN $9::text = 'won' THEN COALESCE(won_at, $11) END,
 				lost_at = CASE WHEN $9::text = 'lost' THEN COALESCE(lost_at, $12) END,
 				assigned_to = $13, updated_at = NOW()
 			WHERE organization_id = $1 AND id = $2`,
 			in.OrganizationID, localID, in.PipelineID, in.StageID, in.ContactID, truncate(in.Name, 255), in.Value,
-			currency, in.Status, in.CloseDate, wonAt, lostAt, in.AssignedTo)
+			currency, in.Status, in.CloseDate, wonAt, lostAt, in.AssignedTo, in.Provider == models.CRMProviderTwenty)
 		if err != nil {
 			return uuid.Nil, false, err
 		}
@@ -1250,7 +1391,7 @@ func (r *crmProviderRepository) MirrorDeal(ctx context.Context, in *MirrorDeal) 
 		ObjectType: models.CRMObjectDeal, LocalID: localID, ExternalID: in.ExternalID, Meta: in.Meta}); err != nil {
 		return uuid.Nil, false, err
 	}
-	return localID, created, tx.Commit(ctx)
+	return localID, created, nil
 }
 
 // lockExternal serializes mirror writes of one provider record across
@@ -1275,12 +1416,23 @@ func (r *crmProviderRepository) MirrorTask(ctx context.Context, in *MirrorTask) 
 		return uuid.Nil, false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	localID, created, err := r.MirrorTaskTx(ctx, tx, in)
+	if err != nil {
+		return uuid.Nil, false, err
+	}
+	return localID, created, tx.Commit(ctx)
+}
+
+func (r *crmProviderRepository) MirrorTaskTx(ctx context.Context, tx pgx.Tx, in *MirrorTask) (uuid.UUID, bool, error) {
+	if tx == nil {
+		return r.MirrorTask(ctx, in)
+	}
 	if err := lockExternal(ctx, tx, in.OrganizationID, models.CRMObjectTask, in.ExternalID); err != nil {
 		return uuid.Nil, false, err
 	}
 	var localID uuid.UUID
 	created := false
-	err = tx.QueryRow(ctx, `SELECT local_id FROM crm_external_links
+	err := tx.QueryRow(ctx, `SELECT local_id FROM crm_external_links
 		WHERE organization_id = $1 AND provider = $2 AND object_type = 'task' AND external_id = $3`,
 		in.OrganizationID, in.Provider, in.ExternalID).Scan(&localID)
 	insert := func() error {
@@ -1302,12 +1454,14 @@ func (r *crmProviderRepository) MirrorTask(ctx context.Context, in *MirrorTask) 
 		return uuid.Nil, false, err
 	default:
 		tag, err := tx.Exec(ctx, `
-			UPDATE crm_tasks SET contact_id = COALESCE($3, contact_id), deal_id = COALESCE($4, deal_id),
+			UPDATE crm_tasks SET
+				contact_id = CASE WHEN $13::boolean THEN $3 ELSE COALESCE($3, contact_id) END,
+				deal_id = CASE WHEN $13::boolean THEN $4 ELSE COALESCE($4, deal_id) END,
 				assigned_to = $5, title = $6, description = $7, due_date = $8, priority = $9, type = $10,
 				status = $11, completed_at = $12, updated_at = NOW()
 			WHERE organization_id = $1 AND id = $2`,
 			in.OrganizationID, localID, in.ContactID, in.DealID, in.AssignedTo, truncate(in.Title, 255), in.Description,
-			in.DueDate, in.Priority, in.Type, in.Status, in.CompletedAt)
+			in.DueDate, in.Priority, in.Type, in.Status, in.CompletedAt, in.Provider == models.CRMProviderTwenty)
 		if err != nil {
 			return uuid.Nil, false, err
 		}
@@ -1321,7 +1475,7 @@ func (r *crmProviderRepository) MirrorTask(ctx context.Context, in *MirrorTask) 
 		ObjectType: models.CRMObjectTask, LocalID: localID, ExternalID: in.ExternalID, Meta: in.Meta}); err != nil {
 		return uuid.Nil, false, err
 	}
-	return localID, created, tx.Commit(ctx)
+	return localID, created, nil
 }
 
 func (r *crmProviderRepository) MirrorNote(ctx context.Context, in *MirrorNote) (uuid.UUID, bool, error) {
@@ -1330,12 +1484,23 @@ func (r *crmProviderRepository) MirrorNote(ctx context.Context, in *MirrorNote) 
 		return uuid.Nil, false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	localID, created, err := r.MirrorNoteTx(ctx, tx, in)
+	if err != nil {
+		return uuid.Nil, false, err
+	}
+	return localID, created, tx.Commit(ctx)
+}
+
+func (r *crmProviderRepository) MirrorNoteTx(ctx context.Context, tx pgx.Tx, in *MirrorNote) (uuid.UUID, bool, error) {
+	if tx == nil {
+		return r.MirrorNote(ctx, in)
+	}
 	if err := lockExternal(ctx, tx, in.OrganizationID, models.CRMObjectNote, in.ExternalID); err != nil {
 		return uuid.Nil, false, err
 	}
 	var localID uuid.UUID
 	created := false
-	err = tx.QueryRow(ctx, `SELECT local_id FROM crm_external_links
+	err := tx.QueryRow(ctx, `SELECT local_id FROM crm_external_links
 		WHERE organization_id = $1 AND provider = $2 AND object_type = 'note' AND external_id = $3`,
 		in.OrganizationID, in.Provider, in.ExternalID).Scan(&localID)
 	insert := func() error {
@@ -1353,8 +1518,9 @@ func (r *crmProviderRepository) MirrorNote(ctx context.Context, in *MirrorNote) 
 	case err != nil:
 		return uuid.Nil, false, err
 	default:
-		tag, err := tx.Exec(ctx, `UPDATE contact_notes SET content = $3, updated_at = NOW()
-			WHERE organization_id = $1 AND id = $2 AND content <> $3`, in.OrganizationID, localID, in.Content)
+		tag, err := tx.Exec(ctx, `UPDATE contact_notes SET contact_id = $4, content = $3, updated_at = NOW()
+			WHERE organization_id = $1 AND id = $2 AND (content IS DISTINCT FROM $3 OR contact_id IS DISTINCT FROM $4)`,
+			in.OrganizationID, localID, in.Content, in.ContactID)
 		if err != nil {
 			return uuid.Nil, false, err
 		}
@@ -1374,7 +1540,7 @@ func (r *crmProviderRepository) MirrorNote(ctx context.Context, in *MirrorNote) 
 		ObjectType: models.CRMObjectNote, LocalID: localID, ExternalID: in.ExternalID, Meta: in.Meta}); err != nil {
 		return uuid.Nil, false, err
 	}
-	return localID, created, tx.Commit(ctx)
+	return localID, created, nil
 }
 
 var mirrorTables = map[string]string{
@@ -1385,18 +1551,38 @@ var mirrorTables = map[string]string{
 
 // DeleteMirrored removes a local row whose provider record was deleted.
 func (r *crmProviderRepository) DeleteMirrored(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, objectType, externalID string) error {
+	return r.DeleteMirroredTx(ctx, nil, orgID, provider, objectType, externalID)
+}
+
+// DeleteMirroredTx removes a local row whose provider record was deleted within a transaction.
+func (r *crmProviderRepository) DeleteMirroredTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, provider models.CRMProvider, objectType, externalID string) error {
+	if objectType == "company" {
+		q := `DELETE FROM crm_external_links WHERE organization_id = $1 AND provider = $2 AND object_type = $3 AND external_id = $4`
+		var err error
+		if tx != nil {
+			_, err = tx.Exec(ctx, q, orgID, provider, objectType, externalID)
+		} else {
+			_, err = r.db.Exec(ctx, q, orgID, provider, objectType, externalID)
+		}
+		return err
+	}
 	table, ok := mirrorTables[objectType]
 	if !ok {
 		return nil
 	}
-	_, err := r.db.Exec(ctx, `
+	q := `
 		WITH l AS (
 			DELETE FROM crm_external_links
 			WHERE organization_id = $1 AND provider = $2 AND object_type = $3 AND external_id = $4
 			RETURNING local_id
 		)
-		DELETE FROM `+table+` WHERE organization_id = $1 AND id IN (SELECT local_id FROM l)`,
-		orgID, provider, objectType, externalID)
+		DELETE FROM ` + table + ` WHERE organization_id = $1 AND id IN (SELECT local_id FROM l)`
+	var err error
+	if tx != nil {
+		_, err = tx.Exec(ctx, q, orgID, provider, objectType, externalID)
+	} else {
+		_, err = r.db.Exec(ctx, q, orgID, provider, objectType, externalID)
+	}
 	return err
 }
 

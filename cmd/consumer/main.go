@@ -2,18 +2,20 @@ package main
 
 import (
 	"context"
-	"github.com/warmbly/warmbly/internal/app/cloudlink"
-	"github.com/warmbly/warmbly/internal/app/consumermetrics"
-	emailverifyapp "github.com/warmbly/warmbly/internal/app/emailverify"
-	"github.com/warmbly/warmbly/internal/app/mailpush"
-	"github.com/warmbly/warmbly/internal/app/skills"
-	"github.com/warmbly/warmbly/internal/app/slackapp"
 	"log"
 	"os"
 	"os/signal"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/warmbly/warmbly/internal/app/cloudlink"
+	"github.com/warmbly/warmbly/internal/app/consumermetrics"
+	emailverifyapp "github.com/warmbly/warmbly/internal/app/emailverify"
+	"github.com/warmbly/warmbly/internal/app/mailpush"
+	"github.com/warmbly/warmbly/internal/app/skills"
+	"github.com/warmbly/warmbly/internal/app/slackapp"
+	"github.com/warmbly/warmbly/internal/app/twenty"
 
 	"github.com/warmbly/warmbly/internal/app/correlate"
 	"github.com/warmbly/warmbly/internal/app/orgrisk"
@@ -391,15 +393,31 @@ func main() {
 		PublicURL:    config.BackendPublicURL(),
 		ClientSecret: strings.TrimSpace(os.Getenv("PIPEDRIVE_OAUTH_CLIENT_SECRET")),
 	})
-	crmModes := crmmode.New(repository.NewCRMProviderRepository(primaryDB.Pool), integrationServiceC, hubspotService, pipedriveService)
+	twentyRepo := repository.NewCRMProviderRepository(primaryDB.Pool)
+	twentyService := twenty.New(twenty.Deps{
+		Repo:        twentyRepo,
+		CRM:         crmRepo,
+		Connections: integrationServiceC,
+		Contacts:    contactRepo,
+		Holds:       campaignProgressRepo,
+		Suppress:    advancedRepo,
+		Realtime:    streamingPublisher,
+		Cache:       redisCache,
+		PublicURL:   config.BackendPublicURL(),
+	})
+	crmModes := crmmode.New(twentyRepo, integrationServiceC, hubspotService, pipedriveService, twentyService)
+	integrationServiceC.SetTwentyPeoplePusher(twentyService.PeoplePusher())
 	webhookService.WireRecordSink(hubspotService.OnEvent)
 	webhookService.WireRecordSink(pipedriveService.OnEvent)
+	webhookService.WireRecordSink(twentyService.OnEvent)
 	advancedService.WireCRMOutbox(crmModes)
 	integrationServiceC.SetCRMModeCheck(crmModes.Mode)
 	go hubspotService.RunDrainer(ctx)
 	go hubspotService.RunPuller(ctx)
 	go pipedriveService.RunDrainer(ctx)
 	go pipedriveService.RunPuller(ctx)
+	go twentyService.RunDrainer(ctx)
+	go twentyService.RunPuller(ctx)
 	// Replies, bounces, opens and clicks teach verification what real mail
 	// showed about each address.
 	verificationEvidence := emailverifyapp.NewEvidence(repository.NewVerificationEvidenceRepository(primaryDB))

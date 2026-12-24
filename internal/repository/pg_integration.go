@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/warmbly/warmbly/internal/models"
@@ -56,12 +57,17 @@ type DispatchTarget struct {
 type IntegrationRepository interface {
 	// Connections
 	UpsertConnection(ctx context.Context, w *ConnectionWrite) error
+	// UpsertTwentyConnection commits the credential and its immutable target pin
+	// in one transaction. A rejected target never leaves a usable credential.
+	UpsertTwentyConnection(ctx context.Context, w *ConnectionWrite, workspaceID, origin string) error
+	DetachTwentyConnection(ctx context.Context, orgID, connectionID uuid.UUID) error
 	ListConnections(ctx context.Context, orgID uuid.UUID) ([]models.IntegrationConnection, error)
 	// WorkspacesByProvider counts the workspaces with a live connection to each
 	// provider: an instance-wide aggregate for popularity, carrying no org data.
 	WorkspacesByProvider(ctx context.Context) (map[models.IntegrationProvider]int, error)
 	GetConnection(ctx context.Context, orgID uuid.UUID, provider models.IntegrationProvider, label string) (*models.IntegrationConnection, error)
 	GetConnectionByID(ctx context.Context, orgID, id uuid.UUID) (*models.IntegrationConnection, error)
+	ConnectionOrgByID(ctx context.Context, provider models.IntegrationProvider, id uuid.UUID) (uuid.UUID, error)
 	GetConnectionSecrets(ctx context.Context, id uuid.UUID) (*ConnectionSecrets, error)
 	GetConnectionByInboundSecret(ctx context.Context, provider models.IntegrationProvider, secret string) (*models.IntegrationConnection, error)
 	// ListConnectionsByExternalAccount finds a provider's connections across
@@ -174,6 +180,112 @@ const connectionPublicCols = `
 	COALESCE(config_capabilities, '{}'::jsonb), COALESCE(sync_direction, 'push')`
 
 func (r *integrationRepository) UpsertConnection(ctx context.Context, w *ConnectionWrite) error {
+	return r.upsertConnection(ctx, r.db, w)
+}
+
+// DetachTwentyConnection removes only the credential reference. The target
+// identity remains pinned so a later reconnect cannot silently select a new
+// workspace.
+func (r *integrationRepository) DetachTwentyConnection(ctx context.Context, orgID, connectionID uuid.UUID) error {
+	_, err := r.db.Exec(ctx, `UPDATE twenty_target_bindings SET connection_id = NULL, state = 'blocked', updated_at = NOW()
+		WHERE organization_id = $1 AND connection_id = $2`, orgID, connectionID)
+	return err
+}
+
+// UpsertTwentyConnection prevents a committed connection from getting ahead of
+// the target pin when immutable-target validation refuses the reconnect.
+func (r *integrationRepository) UpsertTwentyConnection(ctx context.Context, w *ConnectionWrite, workspaceID, origin string) error {
+	if w == nil || w.Conn == nil || w.Conn.Provider != models.IntegrationTwenty ||
+		w.Conn.OrganizationID == uuid.Nil || workspaceID == "" || origin == "" {
+		return errors.New("incomplete Twenty connection")
+	}
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var orgID uuid.UUID
+	if err := tx.QueryRow(ctx, `SELECT id FROM organizations WHERE id = $1 FOR UPDATE`, w.Conn.OrganizationID).Scan(&orgID); err != nil {
+		return err
+	}
+	if err := r.upsertConnection(ctx, tx, w); err != nil {
+		return err
+	}
+	if err := tx.QueryRow(ctx, `SELECT id FROM integration_connections
+		WHERE organization_id = $1 AND provider = $2 AND label = $3`,
+		w.Conn.OrganizationID, string(w.Conn.Provider), w.Conn.Label).Scan(&w.Conn.ID); err != nil {
+		return err
+	}
+	var prevGen int64
+	_ = tx.QueryRow(ctx, `SELECT generation FROM twenty_target_bindings WHERE organization_id = $1`, w.Conn.OrganizationID).Scan(&prevGen)
+
+	var newGen int64
+	err = tx.QueryRow(ctx, `
+		INSERT INTO twenty_target_bindings
+			(organization_id, connection_id, origin, workspace_identity, generation, state)
+		VALUES ($1, $2, $3, $4, 1, 'pending_verification')
+		ON CONFLICT (organization_id) DO UPDATE SET
+			connection_id = EXCLUDED.connection_id,
+			generation = twenty_target_bindings.generation + 1,
+			state = CASE
+				WHEN EXISTS (
+					SELECT 1 FROM crm_settings s
+					WHERE s.organization_id = EXCLUDED.organization_id
+					  AND s.provider = 'twenty'
+					  AND (s.connection_id IS NULL OR s.connection_id = EXCLUDED.connection_id)
+				) THEN 'active'
+				ELSE 'pending_verification'
+			END,
+			updated_at = NOW()
+		WHERE twenty_target_bindings.workspace_identity = EXCLUDED.workspace_identity
+		  AND twenty_target_bindings.origin = EXCLUDED.origin
+		  AND (twenty_target_bindings.connection_id IS NULL OR twenty_target_bindings.connection_id = EXCLUDED.connection_id)
+		RETURNING generation`,
+		w.Conn.OrganizationID, w.Conn.ID, origin, workspaceID).Scan(&newGen)
+	if err != nil {
+		if isNoRows(err) {
+			return errors.New("Twenty target identity cannot change")
+		}
+		return err
+	}
+	if prevGen > 0 && newGen > prevGen {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO twenty_relation_links
+				(organization_id, generation, kind, parent_remote_id, target_kind, target_remote_id, edge_remote_id, owned, archived_at, version_digest)
+			SELECT organization_id, $3, kind, parent_remote_id, target_kind, target_remote_id, edge_remote_id, owned, archived_at, version_digest
+			FROM twenty_relation_links
+			WHERE organization_id = $1 AND generation = $2 AND archived_at IS NULL
+			ON CONFLICT (organization_id, generation, kind, edge_remote_id) DO NOTHING`,
+			w.Conn.OrganizationID, prevGen, newGen); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO twenty_pull_checkpoints
+				(organization_id, generation, object_kind, query_revision, window_lower, window_upper, next_cursor, completed_through, last_updated_at, last_record_id, restart_count)
+			SELECT organization_id, $3, object_kind, query_revision, window_lower, window_upper, next_cursor, completed_through, last_updated_at, last_record_id, restart_count
+			FROM twenty_pull_checkpoints
+			WHERE organization_id = $1 AND generation = $2
+			ON CONFLICT (organization_id, generation, object_kind) DO NOTHING`,
+			w.Conn.OrganizationID, prevGen, newGen); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE crm_settings
+		SET connection_id = $2, updated_at = NOW()
+		WHERE organization_id = $1 AND provider = 'twenty' AND connection_id IS NULL`,
+		w.Conn.OrganizationID, w.Conn.ID); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (r *integrationRepository) upsertConnection(ctx context.Context, db interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}, w *ConnectionWrite) error {
 	c := w.Conn
 	if c.ID == uuid.Nil {
 		c.ID = uuid.New()
@@ -193,7 +305,7 @@ func (r *integrationRepository) UpsertConnection(ctx context.Context, w *Connect
 		c.Health = string(models.IntegrationHealthUnknown)
 	}
 
-	_, err := r.db.Exec(ctx, `
+	_, err := db.Exec(ctx, `
 		INSERT INTO integration_connections (
 			id, organization_id, provider, label, status, auth_method,
 			inbound_secret, config_encrypted, display_fields,
@@ -329,6 +441,20 @@ func (r *integrationRepository) GetConnectionByID(ctx context.Context, orgID, id
 		return nil, err
 	}
 	return &c, nil
+}
+
+// ConnectionOrgByID resolves the owning organization of a live connection for
+// one provider, independent of crm_settings selection.
+func (r *integrationRepository) ConnectionOrgByID(ctx context.Context, provider models.IntegrationProvider, id uuid.UUID) (uuid.UUID, error) {
+	var orgID uuid.UUID
+	err := r.db.QueryRow(ctx, `
+		SELECT organization_id FROM integration_connections
+		WHERE id = $1 AND provider = $2 AND status IN ('connected', 'degraded')`,
+		id, string(provider)).Scan(&orgID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, nil
+	}
+	return orgID, err
 }
 
 func (r *integrationRepository) GetConnectionSecrets(ctx context.Context, id uuid.UUID) (*ConnectionSecrets, error) {
@@ -943,9 +1069,12 @@ func (r *integrationRepository) SetInboundSigningConfig(ctx context.Context, org
 	tag, err := r.db.Exec(ctx, `
 		UPDATE integration_connections
 		SET config_encrypted = $3,
-		    display_fields = COALESCE(display_fields, '{}'::jsonb) || jsonb_build_object('inbound_signing', $4::boolean),
+		    display_fields = COALESCE(display_fields, '{}'::jsonb) || jsonb_build_object(
+		        CASE WHEN provider = 'twenty' THEN 'webhook_secret_set' ELSE 'inbound_signing' END,
+		        $4::boolean
+		    ),
 		    updated_at = now()
-		WHERE organization_id = $1 AND id = $2 AND provider IN ('calendly', 'cal_com')`,
+		WHERE organization_id = $1 AND id = $2 AND provider IN ('calendly', 'cal_com', 'twenty')`,
 		orgID, connID, nullIfEmptyBytes(configEncrypted), signed)
 	if err != nil {
 		return err

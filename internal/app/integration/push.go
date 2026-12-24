@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/warmbly/warmbly/internal/app/twenty"
 	"github.com/warmbly/warmbly/internal/models"
 )
 
@@ -17,12 +18,13 @@ import (
 // this shape so the integration service stays decoupled from the contacts
 // package.
 type PushContact struct {
-	ID        uuid.UUID `json:"id"`
-	Email     string    `json:"email"`
-	FirstName string    `json:"first_name"`
-	LastName  string    `json:"last_name"`
-	Company   string    `json:"company"`
-	Phone     string    `json:"phone"`
+	ID               uuid.UUID `json:"id"`
+	Email            string    `json:"email"`
+	AdditionalEmails []string  `json:"additional_emails,omitempty"`
+	FirstName        string    `json:"first_name"`
+	LastName         string    `json:"last_name"`
+	Company          string    `json:"company"`
+	Phone            string    `json:"phone"`
 }
 
 // PushRecordResult is the per-record outcome returned to the dashboard so it can
@@ -74,6 +76,9 @@ func (s *service) PushContacts(ctx context.Context, orgID, connID uuid.UUID, con
 	// the connection's field rules, and a link the contact keeps.
 	if conn.Provider == models.IntegrationSalesforce && s.salesforce != nil {
 		return s.salesforce.PushContacts(ctx, orgID, connID, contacts)
+	}
+	if conn.Provider == models.IntegrationTwenty {
+		return s.pushTwentyContacts(ctx, orgID, connID, contacts)
 	}
 
 	sec, err := s.repo.GetConnectionSecrets(ctx, connID)
@@ -173,6 +178,71 @@ func (s *service) PushContacts(ctx context.Context, orgID, connID uuid.UUID, con
 	return result, nil
 }
 
+func (s *service) pushTwentyContacts(ctx context.Context, orgID, connID uuid.UUID, contacts []PushContact) (*PushResult, error) {
+	if s.twentyPeople == nil {
+		return nil, ErrPushUnsupported
+	}
+	run := &models.IntegrationSyncRun{
+		ConnectionID:   connID,
+		OrganizationID: orgID,
+		Kind:           "manual_push",
+		Detail:         fmt.Sprintf("push %d contact(s) to %s", len(contacts), models.IntegrationTwenty),
+	}
+	_ = s.repo.CreateSyncRun(ctx, run)
+
+	result := &PushResult{Provider: string(models.IntegrationTwenty), Results: make([]PushRecordResult, 0, len(contacts))}
+	var lastProviderErr error
+	for _, contact := range contacts {
+		row := PushRecordResult{ContactID: contact.ID, Email: contact.Email, OK: true}
+		projection := twenty.ContactProjection{
+			LocalID: contact.ID, PrimaryEmail: contact.Email,
+			AdditionalEmails: append([]string(nil), contact.AdditionalEmails...),
+		}
+		if strings.TrimSpace(contact.FirstName) != "" {
+			value := strings.TrimSpace(contact.FirstName)
+			projection.FirstName = &value
+		}
+		if strings.TrimSpace(contact.LastName) != "" {
+			value := strings.TrimSpace(contact.LastName)
+			projection.LastName = &value
+		}
+		if strings.TrimSpace(contact.Phone) != "" {
+			value := strings.TrimSpace(contact.Phone)
+			projection.Phone = &value
+		}
+		if strings.TrimSpace(contact.Email) == "" || contact.ID == uuid.Nil {
+			row.OK = false
+			row.Error = "contact id and email are required"
+		} else if _, err := s.twentyPeople.PushContact(ctx, orgID, connID, projection); err != nil {
+			row.OK = false
+			row.Error = truncate(err.Error(), 240)
+			lastProviderErr = err
+		}
+		if row.OK {
+			result.Pushed++
+		} else {
+			result.Failed++
+		}
+		result.Results = append(result.Results, row)
+	}
+
+	switch {
+	case result.Failed == 0:
+		_ = s.repo.FinishSyncRun(ctx, run.ID, "success", "", result.Pushed)
+		_ = s.repo.SetConnectionStatus(ctx, connID, models.IntegrationStatusConnected, models.IntegrationHealthHealthy, "")
+	default:
+		status := "error"
+		if result.Pushed > 0 {
+			status = "partial"
+		}
+		_ = s.repo.FinishSyncRun(ctx, run.ID, status, fmt.Sprintf("%d ok, %d failed", result.Pushed, result.Failed), result.Pushed)
+		if result.Pushed == 0 && lastProviderErr != nil {
+			_ = s.repo.SetConnectionStatus(ctx, connID, models.IntegrationStatusConnected, models.IntegrationHealthDegraded, truncate(lastProviderErr.Error(), 240))
+		}
+	}
+	return result, nil
+}
+
 // ListFieldMappings returns every field mapping for a connection.
 func (s *service) ListFieldMappings(ctx context.Context, orgID, connID uuid.UUID) ([]models.IntegrationFieldMapping, error) {
 	return s.repo.ListFieldMappings(ctx, orgID, connID)
@@ -187,6 +257,9 @@ func (s *service) ReplaceFieldMappings(ctx context.Context, orgID, connID uuid.U
 	}
 	if conn == nil {
 		return errors.New("connection not found")
+	}
+	if conn.Provider == models.IntegrationTwenty && len(mappings) > 0 {
+		return errors.New("field mappings are not supported for Twenty connections")
 	}
 	if object == "" {
 		object = defaultObject(conn.Provider)
@@ -260,12 +333,13 @@ func providerSupportsPush(p models.IntegrationProvider) bool {
 // field map projects from.
 func contactSource(ct PushContact) map[string]any {
 	return map[string]any{
-		"email":      ct.Email,
-		"first_name": ct.FirstName,
-		"last_name":  ct.LastName,
-		"company":    ct.Company,
-		"phone":      ct.Phone,
-		"name":       strings.TrimSpace(ct.FirstName + " " + ct.LastName),
+		"email":             ct.Email,
+		"additional_emails": ct.AdditionalEmails,
+		"first_name":        ct.FirstName,
+		"last_name":         ct.LastName,
+		"company":           ct.Company,
+		"phone":             ct.Phone,
+		"name":              strings.TrimSpace(ct.FirstName + " " + ct.LastName),
 	}
 }
 

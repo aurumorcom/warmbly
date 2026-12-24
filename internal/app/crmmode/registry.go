@@ -1,6 +1,5 @@
 // Package crmmode routes the CRM mode endpoints to the provider a workspace
-// runs its CRM on (HubSpot or Pipedrive), so the dashboard reads one API
-// whichever CRM is connected.
+// runs its CRM on, so the dashboard reads one API whichever CRM is connected.
 package crmmode
 
 import (
@@ -8,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/rs/zerolog/log"
 
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
@@ -80,35 +80,63 @@ func (r *Registry) Get(name models.CRMProvider) Provider {
 
 // Mode is the CRM the workspace runs on.
 func (r *Registry) Mode(ctx context.Context, orgID uuid.UUID) models.CRMProvider {
-	if p := r.active(ctx, orgID); p != nil {
+	if p, err := r.activeChecked(ctx, orgID); err == nil && p != nil {
 		return p.Name()
 	}
 	return models.CRMProviderNative
 }
 
-func (r *Registry) active(ctx context.Context, orgID uuid.UUID) Provider {
+func (r *Registry) activeChecked(ctx context.Context, orgID uuid.UUID) (Provider, *errx.Error) {
+	var firstErr error
 	for _, p := range r.providers {
+		if chk, ok := p.(interface {
+			ActiveChecked(context.Context, uuid.UUID) (bool, error)
+		}); ok {
+			active, err := chk.ActiveChecked(ctx, orgID)
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			if active {
+				return p, nil
+			}
+			continue
+		}
 		if p.Active(ctx, orgID) {
-			return p
+			return p, nil
 		}
 	}
-	return nil
+	if firstErr != nil {
+		return nil, errx.InternalError()
+	}
+	return nil, nil
 }
 
 // For is the provider running the workspace's CRM, or the refusal a caller
 // in Warmbly's own CRM gets.
 func (r *Registry) For(ctx context.Context, orgID uuid.UUID) (Provider, *errx.Error) {
-	if p := r.active(ctx, orgID); p != nil {
+	p, xerr := r.activeChecked(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
+	if p != nil {
 		return p, nil
 	}
 	return nil, errx.NewWithIdentifier(errx.Conflict, "crm_not_connected",
-		"Connect HubSpot or Pipedrive and choose it as your CRM first.")
+		"Connect HubSpot, Pipedrive or Twenty and choose it as your CRM first.")
 }
 
 // EnqueuePush queues a record written outside the dashboard for whichever
 // CRM the workspace runs on.
 func (r *Registry) EnqueuePush(ctx context.Context, orgID uuid.UUID, objectType string, localID uuid.UUID) {
-	if p := r.active(ctx, orgID); p != nil {
+	p, xerr := r.activeChecked(ctx, orgID)
+	if xerr != nil {
+		log.Warn().Str("org_id", orgID.String()).Str("object_type", objectType).Msg("crmmode: skipping outbox push due to provider lookup error")
+		return
+	}
+	if p != nil {
 		p.EnqueuePush(ctx, orgID, objectType, localID)
 	}
 }
@@ -161,10 +189,10 @@ func (r *Registry) UpdateSettings(ctx context.Context, orgID uuid.UUID, upd *mod
 	var p Provider
 	if upd.Provider != nil && upd.Provider.External() {
 		if p = r.Get(*upd.Provider); p == nil {
-			return nil, errx.New(errx.BadRequest, "provider must be native, hubspot or pipedrive")
+			return nil, errx.New(errx.BadRequest, "provider must be native, hubspot, pipedrive or twenty")
 		}
 	} else if upd.Provider != nil && *upd.Provider != models.CRMProviderNative {
-		return nil, errx.New(errx.BadRequest, "provider must be native, hubspot or pipedrive")
+		return nil, errx.New(errx.BadRequest, "provider must be native, hubspot, pipedrive or twenty")
 	} else {
 		p = r.owner(ctx, orgID, before)
 	}
