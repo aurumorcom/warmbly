@@ -237,6 +237,7 @@ func (s *service) execute(ctx context.Context, inv aitools.Invocation, run *mode
 		Email:        detail.Email,
 		Company:      detail.Company,
 		Title:        detail.CustomFields["title"],
+		Social:       formatSocial(detail.Social),
 		CustomFields: detail.CustomFields,
 		Objective:    run.Objective,
 		SearchBudget: defaultSearchBudget,
@@ -322,6 +323,30 @@ func (s *service) execute(ctx context.Context, inv aitools.Invocation, run *mode
 		}
 	}
 	return finish()
+}
+
+// formatSocial renders contact social handles in canonical channel order without consent metadata.
+func formatSocial(social models.ContactSocial) []Social {
+	if len(social) == 0 {
+		return nil
+	}
+	var out []Social
+	for _, ch := range models.SocialChannels {
+		id, ok := social[ch]
+		if !ok {
+			continue
+		}
+		handle := strings.TrimSpace(id.Handle)
+		if handle == "" {
+			continue
+		}
+		val := handle
+		if ch == models.SocialLinkedIn && !strings.Contains(strings.ToLower(handle), "linkedin.com/") {
+			val = models.LinkedInProfileURL(handle)
+		}
+		out = append(out, Social{Label: models.SocialChannelLabel(ch), Value: val})
+	}
+	return out
 }
 
 // budgeted wraps a tool so it refuses (returns an error result, not a hard
