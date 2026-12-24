@@ -186,6 +186,8 @@ type tasksService struct {
 	// aiTools sources the web tools research-mode AI variables run a bounded
 	// agent over (SetAITools). Nil = research degrades.
 	aiTools AIToolSource
+	// researchRepo reads saved contact research for campaign AI blocks (WireResearch).
+	researchRepo repository.ResearchRepository
 
 	// warmupSettings caches the warmup generation settings in-process so the
 	// per-send AI-vs-static decision doesn't hit Postgres on every warmup.
@@ -355,4 +357,14 @@ func (s *tasksService) WireSegments(r repository.SegmentRepository) {
 // SegmentAware is the optional capability the caller uses to attach segments.
 type SegmentAware interface {
 	WireSegments(r repository.SegmentRepository)
+}
+
+// WireResearch attaches the contact research repository used by campaign AI blocks.
+func (s *tasksService) WireResearch(r repository.ResearchRepository) {
+	s.researchRepo = r
+}
+
+// ResearchAware is the optional capability the caller uses to attach contact research.
+type ResearchAware interface {
+	WireResearch(r repository.ResearchRepository)
 }

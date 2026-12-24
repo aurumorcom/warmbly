@@ -5,11 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/warmbly/warmbly/internal/app/fleetjoin"
-	"github.com/warmbly/warmbly/internal/app/fleetmetrics"
-	"github.com/warmbly/warmbly/internal/app/fleetscale"
-	"github.com/warmbly/warmbly/internal/app/leadreview"
-	"github.com/warmbly/warmbly/internal/app/mailpush"
 	"log"
 	"net"
 	"net/http"
@@ -20,6 +15,12 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/warmbly/warmbly/internal/app/fleetjoin"
+	"github.com/warmbly/warmbly/internal/app/fleetmetrics"
+	"github.com/warmbly/warmbly/internal/app/fleetscale"
+	"github.com/warmbly/warmbly/internal/app/leadreview"
+	"github.com/warmbly/warmbly/internal/app/mailpush"
 
 	"github.com/MicahParks/keyfunc/v3"
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -288,6 +289,7 @@ func main() {
 	var aiMailboxLock func(ctx context.Context, orgID, accountID uuid.UUID) *errx.Error
 	var aiAgentService aiagent.Service
 	var slackService *slackapp.Service
+	var researchRepo repository.ResearchRepository
 	var researchService research.Service
 	var skillsService skills.Service
 	var mcpService mcp.Service
@@ -1934,6 +1936,8 @@ func main() {
 		mcpService = mcp.NewService(repository.NewMCPRepository(primaryDB), cipherService)
 		aiToolRegistry.AddDynamicSource(mcpService)
 
+		researchRepo = repository.NewResearchRepository(primaryDB)
+
 		// Dashboard AI agent: sessions + streamed, approval-gated, credit-charged
 		// runs over the tool registry. Only constructed when a provider is set.
 		if aiProvider != nil {
@@ -1945,7 +1949,7 @@ func main() {
 			)
 			// Contact research agent + its bounded background drain pool.
 			researchService = research.NewService(
-				repository.NewResearchRepository(primaryDB),
+				researchRepo,
 				aiToolRegistry, aiProvider, creditService, featureGateService,
 				contactService, organizationService, streamingPublisher, skillsService,
 			)
@@ -2169,6 +2173,9 @@ func main() {
 		campaignReviewRepository := repository.NewCampaignReviewRepository(primaryDB.Pool)
 		if aware, ok := tasksService.(tasks.LeadReviewAware); ok {
 			aware.WireLeadReview(campaignReviewRepository)
+		}
+		if aware, ok := tasksService.(tasks.ResearchAware); ok {
+			aware.WireResearch(researchRepo)
 		}
 		if emails, ok := tasksService.(tasks.LeadEmailsService); ok {
 			leadReviewService = &leadreview.Service{
@@ -3192,6 +3199,7 @@ func main() {
 		MailPushWaker:            mailPushWaker,
 		GmailPush:                mailpush.NewGmailPush(),
 		ResearchService:          researchService,
+		ResearchRepo:             researchRepo,
 		SkillsService:            skillsService,
 		MCPService:               mcpService,
 		AIDraftRepo:              aiDraftRepo,

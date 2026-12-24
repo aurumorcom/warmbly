@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"net/http"
+
 	"github.com/warmbly/warmbly/internal/app/admin"
 	"github.com/warmbly/warmbly/internal/app/admindevice"
 	"github.com/warmbly/warmbly/internal/app/adminoutreach"
@@ -116,7 +118,6 @@ import (
 	"github.com/warmbly/warmbly/internal/infrastructure/eventbus"
 	"github.com/warmbly/warmbly/internal/pkg/generation"
 	"github.com/warmbly/warmbly/internal/pkg/typesafe"
-	"net/http"
 
 	"github.com/warmbly/warmbly/internal/infrastructure/encryptedkeys"
 	"github.com/warmbly/warmbly/internal/infrastructure/kms"
@@ -329,6 +330,8 @@ type Handler struct {
 
 	// ResearchService runs the AI contact-research agent (sync + batch).
 	ResearchService research.Service
+	// ResearchRepo reads saved contact research for AI variable previews.
+	ResearchRepo repository.ResearchRepository
 
 	// SkillsService manages org AI skills (playbooks) and injects them into AI
 	// prompts.
