@@ -11,7 +11,7 @@ Because it runs per recipient, an AI variable is charged to the workspace balanc
 
 In the campaign email editor, place your cursor where you want the personalized copy and insert an AI variable. Give it a short instruction, for example "one line noting something specific about their company" or "a friendly opener that references `{{.Company}}`". The instruction is itself a template, so you can reference contact fields inside it and they render per contact before the model runs.
 
-By default a block writes instantly from the contact's own fields. That is the right choice for most blocks. One optional add-on personalizes deeper:
+By default a block writes instantly from the contact's own fields, stored social profiles, and latest saved [AI contact research](./ai-contact-research.mdx) when available. That is the right choice for most blocks. One optional add-on personalizes deeper:
 
 - **Web search** runs a bounded lookup about the contact's company before writing, so the snippet can reference something beyond their stored fields. It adds the cost of that lookup.
 
@@ -39,7 +39,7 @@ While a campaign runs, Warmbly works through the first email's AI blocks in the 
 
 - A block is billed by usage: the model and the tokens each snippet uses, plus the web search when it is on. See [Balance and usage](./ai-credits.mdx) for how usage is priced.
 - Costs multiply by recipients, not by email: a block that resolves for 500 contacts is charged 500 times over the campaign's run.
-- The contact's fields and any web results are treated as untrusted input, so text a contact controls cannot change the block's instruction.
+- The contact's fields, social profiles, saved contact research, and any web results are treated as untrusted input, so text from outside the workspace cannot change the block's instruction.
 - Web lookups are derived only from the contact's company and name, never from anything a contact wrote to you.
 
 AI variables gather and write copy; they do not decide who to send to or when. Your campaign sending rules, warmup, and deliverability guards apply exactly as they would to any other email.

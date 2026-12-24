@@ -314,3 +314,30 @@ func TestResolveAIVariablesWith_LoadsResearchOnceAndFailsOpen(t *testing.T) {
 		t.Fatalf("expected clean fallback without Contact research on error: %+v", errProv.prompts)
 	}
 }
+
+func TestContactAIContext_IncludesSocial(t *testing.T) {
+	consent := models.ConsentOptIn
+	contact := &models.Contact{
+		FirstName: "Jane",
+		Email:     "jane@example.com",
+		Social: models.ContactSocial{
+			models.SocialFacebook:  {Handle: "janedoe.fb"},
+			models.SocialLinkedIn:  {Handle: "jane-doe", ConsentBasis: &consent},
+			models.SocialInstagram: {Handle: "  jane.doe  "},
+			models.SocialWhatsApp:  {Handle: "   "},
+		},
+	}
+	got := contactAIContext(contact)
+	for _, want := range []string{
+		"linkedin: https://www.linkedin.com/in/jane-doe\n",
+		"instagram: jane.doe\n",
+		"facebook: janedoe.fb\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("contactAIContext missing %q in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "whatsapp:") || strings.Contains(got, models.ConsentOptIn) {
+		t.Fatalf("unexpected blank handle or consent metadata in:\n%s", got)
+	}
+}

@@ -5,6 +5,12 @@ import (
 	"text/template"
 )
 
+// Social is one formatted social handle for the contact research prompt.
+type Social struct {
+	Label string
+	Value string
+}
+
 // PromptData is injected into the research runtime system prompt.
 type PromptData struct {
 	// Org grounding (M4 voice profile).
@@ -17,6 +23,7 @@ type PromptData struct {
 	Email        string
 	Company      string
 	Title        string
+	Social       []Social
 	CustomFields map[string]string
 	// The run.
 	Objective    string
@@ -42,6 +49,7 @@ Name: {{.FirstName}} {{.LastName}}
 {{if .Email}}Email: {{.Email}}
 {{end}}{{if .Company}}Company: {{.Company}}
 {{end}}{{if .Title}}Title (unverified): {{.Title}}
+{{end}}{{if .Social}}Social profiles:{{range .Social}} {{.Label}}={{.Value}};{{end}}
 {{end}}{{if .CustomFields}}Known fields:{{range $k, $v := .CustomFields}} {{$k}}={{$v}};{{end}}
 {{end}}
 OBJECTIVE

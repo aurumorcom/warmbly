@@ -348,6 +348,20 @@ func contactAIContext(contact *models.Contact) string {
 	add("email", contact.Email)
 	add("company", contact.Company)
 	add("phone", contact.Phone)
+	for _, ch := range models.SocialChannels {
+		id, ok := contact.Social[ch]
+		if !ok {
+			continue
+		}
+		handle := strings.TrimSpace(id.Handle)
+		if handle == "" {
+			continue
+		}
+		if ch == models.SocialLinkedIn && !strings.Contains(strings.ToLower(handle), "linkedin.com/") {
+			handle = models.LinkedInProfileURL(handle)
+		}
+		add(ch, handle)
+	}
 	n := 0
 	for k, v := range contact.CustomFields {
 		if n >= 40 {
