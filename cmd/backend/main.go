@@ -1218,6 +1218,12 @@ func main() {
 			}); ok {
 				w.WirePartners(partnerProgram)
 			}
+			if payers, ok := stripeService.(partners.PayerMatcher); ok {
+				partnerProgram.WirePayerMatcher(payers)
+			}
+			if opsNotifier != nil {
+				partnerProgram.WireOperatorNotifier(opsNotifier)
+			}
 			go partnerProgram.Start(ctx, time.Minute)
 			log.Printf("Partner program: Tolt attribution on")
 		}
