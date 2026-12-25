@@ -178,11 +178,9 @@ func (h *Handler) GenerateAIVariable(c *gin.Context) {
 		}
 	}
 
-	// Ground the humanizer with the org's voice and the standard merge variables,
-	// so preview matches the send path's shared voice rules. The standard five
-	// tokens are enough here; per-contact custom keys are the send path's concern.
+	// Ground the humanizer with the org's voice so preview matches the send path's
+	// shared voice rules (no merge-variable tokens: AI blocks write final copy).
 	vc := h.orgVoice(reqCtx, *orgID, req.Tone)
-	vc.AvailableVars = generation.StandardMergeVars
 	system, prompt := tasks.BuildAIVariablePromptWithResearch(vc, contact, researchCtx, rendered, web,
 		clampPreviewContext(req.ContextBefore), clampPreviewContext(req.ContextAfter))
 

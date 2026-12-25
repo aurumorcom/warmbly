@@ -115,18 +115,6 @@ func TestTemplateSender_SplitsName(t *testing.T) {
 	}
 }
 
-func TestAIVarAvailableVarsSkipsReservedSenderNamespace(t *testing.T) {
-	vars := aiVarAvailableVars(&models.Contact{CustomFields: map[string]string{"Sender": "not a mailbox", "UnsubscribeLink": "not a link", "role": "CTO"}})
-	for _, token := range vars {
-		if token == "{{.Sender}}" || token == "{{.UnsubscribeLink}}" {
-			t.Fatalf("AI advertised a reserved contact field: %s", token)
-		}
-	}
-	if !strings.Contains(strings.Join(vars, " "), "{{.role}}") {
-		t.Fatal("valid custom field was excluded")
-	}
-}
-
 func TestTemplateSender_ExcludesInternalFieldsAndMethods(t *testing.T) {
 	typ := reflect.TypeOf(TemplateSender{})
 	for _, field := range []string{"ID", "UserID", "OrganizationID", "WorkerID", "DomainGrantID", "VendorConnectionID", "LastID", "OrgTimezone", "Password", "AccessToken", "RefreshToken"} {

@@ -91,30 +91,6 @@ type aiVarRef struct {
 	config string
 }
 
-// aiVarAvailableVars is the merge-variable list handed to the humanizer for a
-// given contact: the five standard tokens plus a {{.Key}} token for each of the
-// contact's custom fields. Keys are deduped and any that collide (case-insensitive)
-// with a standard field are skipped (the standard field wins in buildTemplateData).
-func aiVarAvailableVars(contact *models.Contact) []string {
-	vars := make([]string, 0, len(generation.StandardMergeVars)+len(contact.CustomFields))
-	vars = append(vars, generation.StandardMergeVars...)
-	seen := make(map[string]bool, len(vars)+len(contact.CustomFields))
-	standard := map[string]bool{"firstname": true, "lastname": true, "email": true, "company": true, "phone": true, "sender": true, "unsubscribelink": true}
-	for k := range contact.CustomFields {
-		key := strings.TrimSpace(k)
-		if key == "" {
-			continue
-		}
-		lower := strings.ToLower(key)
-		if standard[lower] || seen[lower] {
-			continue
-		}
-		seen[lower] = true
-		vars = append(vars, "{{."+key+"}}")
-	}
-	return vars
-}
-
 // resolveAIVariables generates and substitutes every per-recipient AI block in
 // the email. It returns the inputs unchanged (zero cost) when the body has no
 // blocks. A malformed block is skipped (substituted empty) rather than failing
@@ -288,7 +264,6 @@ func (s *tasksService) generateAIVariable(ctx context.Context, orgID uuid.UUID, 
 
 	vc := generation.WorkspaceVoice(ctx, s.aiOrgs, orgID)
 	vc.Tone = cfg.Tone
-	vc.AvailableVars = aiVarAvailableVars(contact)
 
 	var (
 		text  string
