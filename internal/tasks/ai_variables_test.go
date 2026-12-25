@@ -30,10 +30,12 @@ func (s *stubResearchRepo) LatestSucceededByContact(_ context.Context, _, _ uuid
 }
 
 type stubAIProvider struct {
+	systems []string
 	prompts []string
 }
 
 func (p *stubAIProvider) RunAgent(_ context.Context, req generation.AgentRequest) (*generation.AgentResult, error) {
+	p.systems = append(p.systems, req.System)
 	for _, m := range req.Messages {
 		if m.Role == "user" {
 			p.prompts = append(p.prompts, m.Content)
@@ -43,6 +45,7 @@ func (p *stubAIProvider) RunAgent(_ context.Context, req generation.AgentRequest
 }
 
 func (p *stubAIProvider) Complete(_ context.Context, req generation.CompletionRequest) (*generation.WritingResult, error) {
+	p.systems = append(p.systems, req.System)
 	p.prompts = append(p.prompts, req.Prompt)
 	return &generation.WritingResult{Text: "Personalized opener.", Model: "stub-model"}, nil
 }
@@ -253,7 +256,12 @@ func TestBuildAIVariablePromptWithResearch_FencingAndParity(t *testing.T) {
 func TestResolveAIVariablesWith_LoadsResearchOnceAndFailsOpen(t *testing.T) {
 	orgID := uuid.New()
 	campaign := &models.Campaign{ID: uuid.New(), OrganizationID: &orgID}
-	contact := &models.Contact{ID: uuid.New(), FirstName: "Priyanka", Email: "dr@example.com"}
+	contact := &models.Contact{
+		ID:           uuid.New(),
+		FirstName:    "Priyanka",
+		Email:        "dr@example.com",
+		CustomFields: map[string]string{"youtube": "https://youtube.com/@drreddy"},
+	}
 	stepID := uuid.New()
 
 	cfgA := encodeTestAIVarConfig(`{"mode":"instant","prompt":"Write opener","name":"Opener"}`)
@@ -287,6 +295,11 @@ func TestResolveAIVariablesWith_LoadsResearchOnceAndFailsOpen(t *testing.T) {
 	}
 	if len(prov.prompts) != 2 {
 		t.Fatalf("LLM prompts = %d, want 2", len(prov.prompts))
+	}
+	for i, sys := range prov.systems {
+		if strings.Contains(sys, "MERGE VARIABLES YOU MAY USE") || strings.Contains(sys, "{{.youtube}}") {
+			t.Fatalf("system[%d] should not advertise merge variable tokens:\n%s", i, sys)
+		}
 	}
 	for i, p := range prov.prompts {
 		if !strings.Contains(p, "Contact research:") || !strings.Contains(p, "DNA Skin Clinics in Bangalore") {
