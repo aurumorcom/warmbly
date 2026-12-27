@@ -1746,6 +1746,15 @@ var contactOutreachSelect = `(
 	WHERE a.contact_id = c.id
 )`
 
+// researchCutoff rounds up to preserve strict-before and inclusive-since comparisons at PostgreSQL's precision.
+func researchCutoff(t time.Time) time.Time {
+	floor := t.Truncate(time.Microsecond)
+	if floor.Before(t) {
+		return floor.Add(time.Microsecond)
+	}
+	return floor
+}
+
 func (r *contactRepository) SearchResearch(ctx context.Context, orgID uuid.UUID, q models.ContactResearchSearchQuery) ([]models.ContactResearchSearchRow, *errx.Error) {
 	f, xerr := r.buildContactFilter(ctx, orgID.String(), q.Filters)
 	if xerr != nil {
@@ -1773,7 +1782,7 @@ func (r *contactRepository) SearchResearch(ctx context.Context, orgID uuid.UUID,
 	const scope = `rr.org_id = c.organization_id AND rr.contact_id = c.id`
 	const useful = `rr.status = 'succeeded' AND (rr.result->'nothing_found') IS DISTINCT FROM 'true'::jsonb`
 	if cutoff := q.Research.CheckedBefore; cutoff != nil {
-		clause := "last_check.updated_at < " + bind(*cutoff)
+		clause := "last_check.updated_at < " + bind(researchCutoff(*cutoff))
 		if q.Research.IncludeNeverChecked != nil && *q.Research.IncludeNeverChecked {
 			clause = "(" + clause + " OR last_check.updated_at IS NULL)"
 		}
@@ -1787,7 +1796,7 @@ func (r *contactRepository) SearchResearch(ctx context.Context, orgID uuid.UUID,
 		}
 	}
 	if cutoff := q.Research.NoFailureSince; cutoff != nil {
-		add("NOT EXISTS (SELECT 1 FROM contact_research_runs rr WHERE " + scope + " AND rr.status = 'failed' AND rr.updated_at >= " + bind(*cutoff) + ")")
+		add("NOT EXISTS (SELECT 1 FROM contact_research_runs rr WHERE " + scope + " AND rr.status = 'failed' AND rr.updated_at >= " + bind(researchCutoff(*cutoff)) + ")")
 	}
 	if after := q.After; after != nil {
 		id := bind(after.ID)

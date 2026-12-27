@@ -238,12 +238,6 @@ func normalizeResearchSearch(req *models.ContactResearchSearchRequest) *errx.Err
 			continue
 		}
 		t := (*field).UTC()
-		if field == &req.Research.CheckedBefore || field == &req.Research.NoFailureSince {
-			// Both comparisons need a ceiling because stored timestamps lie on microsecond boundaries.
-			if floor := t.Truncate(time.Microsecond); floor.Before(t) {
-				t = floor.Add(time.Microsecond)
-			}
-		}
 		if t.Year() < 0 || t.Year() > 9999 {
 			return errx.NewWithIdentifier(errx.BadRequest, "invalid_research_search_filter", "filter timestamps must remain within years 0000 through 9999 after UTC normalization")
 		}
