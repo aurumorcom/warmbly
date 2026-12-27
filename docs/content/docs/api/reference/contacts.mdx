@@ -166,7 +166,7 @@ This read-only search returns contact IDs and research metadata for the current 
 
 | Research field | Effect |
 | --- | --- |
-| `checked_before` | Match completed checks strictly before this RFC 3339 timestamp. A completed check is a `succeeded` or `nothing_found` run, dated by its completion timestamp. |
+| `checked_before` | Match contacts whose most recent completed check finished strictly before this RFC 3339 timestamp. Both `succeeded` and `nothing_found` count as completed checks. A newer `nothing_found` check takes precedence over an older success for this filter. |
 | `include_never_checked` | With `checked_before`, also match contacts with no completed check. Defaults to false and requires `checked_before` when supplied. |
 | `in_flight` | `false` excludes contacts with any queued or running run. `true` selects them. Omit to ignore this state. |
 | `no_failure_since` | Exclude contacts with a failure at or after this RFC 3339 timestamp. |

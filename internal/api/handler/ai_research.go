@@ -142,24 +142,13 @@ func errResearchSearchQuery(c *gin.Context) {
 }
 
 func decodeContactResearchSearch(body []byte, req *models.ContactResearchSearchRequest) error {
-	var shape map[string]any
-	if err := json.Unmarshal(body, &shape); err != nil {
+	shape := json.NewDecoder(bytes.NewReader(body))
+	shape.UseNumber()
+	if err := validateResearchSearchJSON(shape, 0); err != nil {
 		return err
 	}
-	if shape == nil || researchSearchHasNull(shape) {
-		return errors.New("research search requires a JSON object without null values")
-	}
-	for name, value := range shape {
-		if !strings.EqualFold(name, "filters") {
-			continue
-		}
-		if filters, ok := value.(map[string]any); ok {
-			for key := range filters {
-				if strings.EqualFold(key, "sort_by") || strings.EqualFold(key, "reverse") {
-					return errors.New("research search has a fixed sort order")
-				}
-			}
-		}
+	if _, err := shape.Token(); err != io.EOF {
+		return errors.New("research search requires exactly one JSON object")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
@@ -169,24 +158,48 @@ func decodeContactResearchSearch(body []byte, req *models.ContactResearchSearchR
 	return errx.ValidateText(req)
 }
 
-func researchSearchHasNull(value any) bool {
-	switch v := value.(type) {
-	case nil:
-		return true
-	case map[string]any:
-		for _, elem := range v {
-			if researchSearchHasNull(elem) {
-				return true
+func validateResearchSearchJSON(decoder *json.Decoder, depth int) error {
+	if depth > 16 {
+		return errors.New("research search JSON nesting is too deep")
+	}
+	token, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	if token == nil || (depth == 0 && token != json.Delim('{')) {
+		return errors.New("research search requires a JSON object without null values")
+	}
+	delim, ok := token.(json.Delim)
+	if !ok {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	for decoder.More() {
+		if delim == '{' {
+			member, err := decoder.Token()
+			if err != nil {
+				return err
 			}
+			key, ok := member.(string)
+			if !ok || strings.IndexFunc(key, func(r rune) bool { return r > 127 }) >= 0 {
+				return errors.New("invalid research search JSON member")
+			}
+			// Struct decoding matches member names case-insensitively.
+			key = strings.ToLower(key)
+			if _, exists := seen[key]; exists {
+				return errors.New("duplicate research search JSON member")
+			}
+			if key == "sort_by" || key == "reverse" {
+				return errors.New("research search has a fixed sort order")
+			}
+			seen[key] = struct{}{}
 		}
-	case []any:
-		for _, elem := range v {
-			if researchSearchHasNull(elem) {
-				return true
-			}
+		if err := validateResearchSearchJSON(decoder, depth+1); err != nil {
+			return err
 		}
 	}
-	return false
+	_, err = decoder.Token()
+	return err
 }
 
 // BatchResearch — POST /contacts/research/batch
