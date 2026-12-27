@@ -6,7 +6,12 @@
 package handler
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -94,6 +99,94 @@ func (h *Handler) ListContactResearch(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": runs})
+}
+
+// SearchContactResearch lists contacts and their research freshness without queuing work.
+func (h *Handler) SearchContactResearch(c *gin.Context) {
+	orgID := middleware.GetOrganizationID(c)
+	if orgID == nil {
+		errx.JSON(c, errx.New(errx.BadRequest, "no organization selected"))
+		return
+	}
+	query, err := url.ParseQuery(c.Request.URL.RawQuery)
+	if err != nil {
+		errResearchSearchQuery(c)
+		return
+	}
+	for key, values := range query {
+		if (key != "cursor" && key != "limit") || len(values) != 1 || (key == "limit" && values[0] == "") {
+			errResearchSearchQuery(c)
+			return
+		}
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10))
+	if err != nil {
+		errx.JSON(c, errx.InvalidBody(err))
+		return
+	}
+	var req models.ContactResearchSearchRequest
+	if err := decodeContactResearchSearch(body, &req); err != nil {
+		errx.JSON(c, errx.InvalidBody(err))
+		return
+	}
+	result, xerr := h.ContactService.SearchResearch(c.Request.Context(), *orgID, query.Get("cursor"), query.Get("limit"), req)
+	if xerr != nil {
+		errx.JSON(c, xerr)
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+func errResearchSearchQuery(c *gin.Context) {
+	errx.JSON(c, errx.NewWithIdentifier(errx.BadRequest, "invalid_research_search_pagination", "invalid research search query parameters"))
+}
+
+func decodeContactResearchSearch(body []byte, req *models.ContactResearchSearchRequest) error {
+	var shape map[string]any
+	if err := json.Unmarshal(body, &shape); err != nil {
+		return err
+	}
+	if shape == nil || researchSearchHasNull(shape) {
+		return errors.New("research search requires a JSON object without null values")
+	}
+	for name, value := range shape {
+		if !strings.EqualFold(name, "filters") {
+			continue
+		}
+		if filters, ok := value.(map[string]any); ok {
+			for key := range filters {
+				if strings.EqualFold(key, "sort_by") || strings.EqualFold(key, "reverse") {
+					return errors.New("research search has a fixed sort order")
+				}
+			}
+		}
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(req); err != nil {
+		return err
+	}
+	return errx.ValidateText(req)
+}
+
+func researchSearchHasNull(value any) bool {
+	switch v := value.(type) {
+	case nil:
+		return true
+	case map[string]any:
+		for _, elem := range v {
+			if researchSearchHasNull(elem) {
+				return true
+			}
+		}
+	case []any:
+		for _, elem := range v {
+			if researchSearchHasNull(elem) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // BatchResearch — POST /contacts/research/batch

@@ -26,6 +26,7 @@ import (
 )
 
 type ContactRepository interface {
+	SearchResearch(ctx context.Context, orgID uuid.UUID, q models.ContactResearchSearchQuery) ([]models.ContactResearchSearchRow, *errx.Error)
 	Add(ctx context.Context, userID string, orgID uuid.UUID, contacts []models.AddContact) ([]models.Contact, *errx.Error)
 	GetByID(ctx context.Context, contactID uuid.UUID) (*models.Contact, *errx.Error)
 	GetByEmailAndOrganization(ctx context.Context, organizationID uuid.UUID, email string) (*models.Contact, *errx.Error)
@@ -1744,6 +1745,95 @@ var contactOutreachSelect = `(
 	FROM campaign_contact_progress a
 	WHERE a.contact_id = c.id
 )`
+
+func (r *contactRepository) SearchResearch(ctx context.Context, orgID uuid.UUID, q models.ContactResearchSearchQuery) ([]models.ContactResearchSearchRow, *errx.Error) {
+	f, xerr := r.buildContactFilter(ctx, orgID.String(), q.Filters)
+	if xerr != nil {
+		return nil, xerr
+	}
+	bind := func(value any) string {
+		f.args = append(f.args, value)
+		return fmt.Sprintf("$%d", len(f.args))
+	}
+	add := func(clause string) { f.clauses = append(f.clauses, clause) }
+	for _, id := range q.Filters.CampaignIDs {
+		add("EXISTS (SELECT 1 FROM campaigns ca WHERE ca.id = " + bind(id) + " AND ca.organization_id = c.organization_id)")
+	}
+	for _, id := range q.Filters.CategoryIDs {
+		add("EXISTS (SELECT 1 FROM categories ca WHERE ca.id = " + bind(id) + " AND ca.organization_id = c.organization_id)")
+	}
+	join := ""
+	if q.Filters.MinCampaigns != nil || q.Filters.MaxCampaigns != nil {
+		join = `LEFT JOIN LATERAL (
+			SELECT count(*) AS campaign_count FROM campaign_leads cl1
+			JOIN campaigns ca ON ca.id = cl1.campaign_id AND ca.organization_id = c.organization_id
+			WHERE cl1.contact_id = c.id
+		) cl ON true`
+	}
+	const scope = `rr.org_id = c.organization_id AND rr.contact_id = c.id`
+	const useful = `rr.status = 'succeeded' AND (rr.result->'nothing_found') IS DISTINCT FROM 'true'::jsonb`
+	if cutoff := q.Research.CheckedBefore; cutoff != nil {
+		clause := "last_check.updated_at < " + bind(*cutoff)
+		if q.Research.IncludeNeverChecked != nil && *q.Research.IncludeNeverChecked {
+			clause = "(" + clause + " OR last_check.updated_at IS NULL)"
+		}
+		add(clause)
+	}
+	if active := q.Research.InFlight; active != nil {
+		if *active {
+			add("activity.in_flight")
+		} else {
+			add("NOT activity.in_flight")
+		}
+	}
+	if cutoff := q.Research.NoFailureSince; cutoff != nil {
+		add("NOT EXISTS (SELECT 1 FROM contact_research_runs rr WHERE " + scope + " AND rr.status = 'failed' AND rr.updated_at >= " + bind(*cutoff) + ")")
+	}
+	if after := q.After; after != nil {
+		id := bind(after.ID)
+		if after.LastCheckedAt == nil {
+			add("(last_check.updated_at IS NOT NULL OR c.id > " + id + ")")
+		} else {
+			add("(last_check.updated_at, c.id) > (" + bind(*after.LastCheckedAt) + ", " + id + ")")
+		}
+	}
+	statement := `SELECT c.id, last_check.updated_at, last_check.status, success.updated_at, activity.in_flight
+		FROM contacts c ` + join + `
+		LEFT JOIN LATERAL (
+			SELECT rr.updated_at, CASE WHEN ` + useful + ` THEN 'succeeded' ELSE 'nothing_found' END AS status
+			FROM contact_research_runs rr WHERE ` + scope + ` AND rr.status IN ('succeeded', 'nothing_found')
+			ORDER BY rr.updated_at DESC, rr.id DESC LIMIT 1
+		) last_check ON true
+		LEFT JOIN LATERAL (
+			SELECT max(rr.updated_at) AS updated_at FROM contact_research_runs rr WHERE ` + scope + ` AND ` + useful + `
+		) success ON true
+		CROSS JOIN LATERAL (
+			SELECT EXISTS (SELECT 1 FROM contact_research_runs rr WHERE ` + scope + ` AND rr.status IN ('queued', 'running')) AS in_flight
+		) activity
+		WHERE ` + strings.Join(f.clauses, " AND ") + `
+		ORDER BY last_check.updated_at ASC NULLS FIRST, c.id ASC LIMIT ` + bind(q.Limit+1)
+	rows, err := r.DB.Query(ctx, statement, f.args...)
+	if err != nil {
+		db.CaptureError(err, "search contact research", nil, "query")
+		return nil, errx.InternalError()
+	}
+	defer rows.Close()
+	result := make([]models.ContactResearchSearchRow, 0, q.Limit+1)
+	for rows.Next() {
+		var row models.ContactResearchSearchRow
+		m := &row.Research
+		if err := rows.Scan(&row.ID, &m.LastCheckedAt, &m.LastCheckStatus, &m.LastSucceededAt, &m.InFlight); err != nil {
+			db.CaptureError(err, "search contact research", nil, "scan")
+			return nil, errx.InternalError()
+		}
+		result = append(result, row)
+	}
+	if err := rows.Err(); err != nil {
+		db.CaptureError(err, "search contact research", nil, "query")
+		return nil, errx.InternalError()
+	}
+	return result, nil
+}
 
 func (r *contactRepository) Search(
 	ctx context.Context,
