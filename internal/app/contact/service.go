@@ -16,6 +16,7 @@ import (
 )
 
 type ContactService interface {
+	SearchResearch(ctx context.Context, orgID uuid.UUID, cursor, limit string, req models.ContactResearchSearchRequest) (*models.ContactResearchSearchResult, *errx.Error)
 	Add(ctx context.Context, userID string, orgID uuid.UUID, contacts []models.AddContact) ([]models.Contact, *errx.Error)
 	Search(ctx context.Context, userID, cursor, category, limit string, filters models.SearchContacts) (*models.ContactsResult, *errx.Error)
 	// SearchCounts returns org-wide contact facet totals for the browse sidebar.

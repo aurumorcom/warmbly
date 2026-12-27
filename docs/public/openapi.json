@@ -45196,6 +45196,291 @@
         }
       }
     },
+    "/contacts/research/search": {
+      "post": {
+        "operationId": "contacts_search_research",
+        "summary": "Search contacts by research freshness",
+        "description": "Read-only. Requires READ_CONTACTS and AI_RESEARCH; organization permission view_contacts. Never checked first, then oldest completed check first, with contact UUID breaking ties. No exact total is returned.",
+        "tags": [
+          "contacts"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque next cursor; keep filters unchanged across pages.",
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "filters": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "query": {
+                        "type": "string",
+                        "description": "Text search across name, email, company."
+                      },
+                      "custom_field_filters": {
+                        "type": "array",
+                        "items": {
+                          "$ref": "#/components/schemas/ContactCustomFieldFilter"
+                        }
+                      },
+                      "campaign_ids": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "format": "uuid"
+                        }
+                      },
+                      "category_ids": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "format": "uuid"
+                        }
+                      },
+                      "min_campaigns": {
+                        "type": "integer",
+                        "description": "Minimum number of associated campaigns."
+                      },
+                      "max_campaigns": {
+                        "type": "integer",
+                        "description": "Maximum number of associated campaigns."
+                      },
+                      "mail_hosts": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "Contacts whose mail_host is any of these; \"\" matches contacts with no known provider (not checked yet, or a domain with no mail server). An unknown value is rejected with 400 invalid_mail_host."
+                      },
+                      "subscribed": {
+                        "type": "boolean"
+                      },
+                      "created_after": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "created_before": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "updated_after": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "updated_before": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "segment_ids": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "format": "uuid"
+                        }
+                      },
+                      "lead_status": {
+                        "type": "string"
+                      },
+                      "engagement": {
+                        "type": "string"
+                      },
+                      "verification_status": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "research": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "checked_before": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "Latest completed check strictly before this timestamp."
+                      },
+                      "include_never_checked": {
+                        "type": "boolean"
+                      },
+                      "in_flight": {
+                        "type": "boolean"
+                      },
+                      "no_failure_since": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "Exclude contacts with a failure at or after this timestamp."
+                      }
+                    },
+                    "dependentRequired": {
+                      "include_never_checked": [
+                        "checked_before"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Page of matching contacts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "research": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "last_checked_at": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "date-time"
+                              },
+                              "last_check_status": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "enum": [
+                                  "succeeded",
+                                  "nothing_found",
+                                  null
+                                ]
+                              },
+                              "last_succeeded_at": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "date-time"
+                              },
+                              "in_flight": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "last_checked_at",
+                              "last_check_status",
+                              "last_succeeded_at",
+                              "in_flight"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "research"
+                        ]
+                      }
+                    },
+                    "pagination": {
+                      "$ref": "#/components/schemas/Pagination"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "pagination"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body, cursor, or limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key lacks READ_CONTACTS or caller lacks view_contacts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/contacts/research/batch": {
       "post": {
         "operationId": "contacts_batch_research",

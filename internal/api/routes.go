@@ -1279,6 +1279,7 @@ func Run(
 				// AI contact research (dedicated AI_RESEARCH scope; JWT callers by
 				// the matching contact permission). Batch queues and drains in the
 				// background; the sync run executes in the request.
+				contacts.POST("/research/search", m.RequireAccess(models.PermViewContacts, models.APIPermReadContacts|models.APIPermAIResearch), h.SearchContactResearch)
 				contacts.POST("/research/batch", m.RequireAccess(models.PermManageContacts, models.APIPermAIResearch), h.BatchResearch)
 				contacts.POST("/:id/research", m.RequireAccess(models.PermManageContacts, models.APIPermAIResearch), h.ResearchContact)
 				contacts.GET("/:id/research", m.RequireAccess(models.PermViewContacts, models.APIPermAIResearch), h.ListContactResearch)

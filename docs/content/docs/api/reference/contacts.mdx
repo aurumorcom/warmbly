@@ -156,6 +156,58 @@ On the first page (no `cursor`), the response includes a `counts` object with or
 
 Every contact carries `outreach`, its engagement across every campaign: how many emails reached it (`sent`), and how many of those it `opened`, `clicked`, `replied` to or `bounced`, with the time each last happened (`last_sent_at`, `last_opened_at`, `last_clicked_at`, `last_replied_at`, `last_bounced_at`, absent until the first one). These are the same counts the [contact 360](#get-a-contact) reports under `engagement`. Opens count a person only; a mail client fetching the message automatically is not counted.
 
+## Search contacts by research freshness
+
+`POST /contacts/research/search`
+
+Auth: **Scopes** `READ_CONTACTS` and `AI_RESEARCH` · **Org permission** `view_contacts`.
+
+This read-only search returns contact IDs and research metadata for the current workspace. It does not start research or consume AI credits. Send a JSON object (up to 64 KiB); `{}` matches all contacts. The optional `filters` object accepts the [contact search predicates](#search-contacts), except `sort_by` and `reverse`. Set `category_ids` in the body rather than using a query alias. Contact and research predicates are combined with AND.
+
+| Research field | Effect |
+| --- | --- |
+| `checked_before` | Match contacts whose most recent completed check finished strictly before this RFC 3339 timestamp. Both `succeeded` and `nothing_found` count as completed checks. A newer `nothing_found` check takes precedence over an older success for this filter. |
+| `include_never_checked` | With `checked_before`, also match contacts with no completed check. Defaults to false and requires `checked_before` when supplied. |
+| `in_flight` | `false` excludes contacts with any queued or running run. `true` selects them. Omit to ignore this state. |
+| `no_failure_since` | Exclude contacts with a failure at or after this RFC 3339 timestamp. |
+
+For a daily n8n workflow, calculate the two cutoffs at the start of each execution. For example, at 09:00 UTC on July 18, use June 18 for a 30-day refresh interval and July 15 for a three-day failure cooldown:
+
+```json
+{
+  "filters": {},
+  "research": {
+    "checked_before": "2026-06-18T09:00:00Z",
+    "include_never_checked": true,
+    "in_flight": false,
+    "no_failure_since": "2026-07-15T09:00:00Z"
+  }
+}
+```
+
+Set the query parameter `limit` to the daily cap (default 100, allowed range 1 to 500). Never-checked contacts come first, then oldest checks, with contact UUID breaking ties. The response uses the standard pagination envelope; `total` is always `null`. Use `pagination.next_cursor` as `cursor` on the next request and keep the filters and cutoffs unchanged. Pages reflect live data, not a snapshot.
+
+```json
+{
+  "data": [
+    {
+      "id": "6f1c0b1e-0c2a-4b3a-9c1e-2d3f4a5b6c7d",
+      "research": {
+        "last_checked_at": "2026-06-10T12:00:00Z",
+        "last_check_status": "nothing_found",
+        "last_succeeded_at": "2026-05-12T15:30:00Z",
+        "in_flight": false
+      }
+    }
+  ],
+  "pagination": { "total": null, "next_cursor": null, "has_more": false }
+}
+```
+
+Unknown timestamps and check status are `null`; no matches returns an empty `data` array. A `nothing_found` run resets the refresh clock but does not replace older successful findings used by campaign AI blocks. The response contains no research content.
+
+For a daily queue, take the first page, send its IDs as `contact_ids` to `POST /contacts/research/batch`, and skip the POST for an empty page. Do not overlap workflow executions. Search does not reserve contacts; after an ambiguous or partial batch result, recheck eligibility before retrying. The batch count tells you how many runs were queued, not how many finished.
+
 ## Create contacts
 
 `POST /contacts`
