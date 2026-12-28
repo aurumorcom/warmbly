@@ -561,14 +561,14 @@ The `cc` calls under the same path set the contacts copied on every email to one
 
 | Method | Path | API Permission |
 |--------|------|----------------|
-| POST | `/contacts/search` | `READ_CONTACTS` |
+| POST | `/contacts/search` | `READ_CONTACTS` (plus `AI_RESEARCH` with `research`) |
 | GET | `/contacts/custom-fields` | `READ_CONTACTS` |
 | GET | `/contacts/lookup` | `READ_CONTACTS` (plus `READ_UNIBOX` with `thread_id`) |
 | POST | `/contacts` | `WRITE_CONTACTS` |
-| DELETE | `/contacts` | `BULK_CONTACTS` |
-| PATCH | `/contacts` | `BULK_CONTACTS` |
+| DELETE | `/contacts` | `BULK_CONTACTS` (plus `AI_RESEARCH` with `filters.research`) |
+| PATCH | `/contacts` | `BULK_CONTACTS` (plus `AI_RESEARCH` with `filters.research`) |
 | GET | `/contacts/verification` | `READ_CONTACTS` |
-| POST | `/contacts/verification` | `BULK_CONTACTS` |
+| POST | `/contacts/verification` | `BULK_CONTACTS` (plus `AI_RESEARCH` with `filters.research`) |
 | GET | `/contacts/:id` | `READ_CONTACTS` |
 | PATCH | `/contacts/:id` | `WRITE_CONTACTS` |
 | DELETE | `/contacts/:id` | `WRITE_CONTACTS` |
@@ -577,7 +577,7 @@ The `cc` calls under the same path set the contacts copied on every email to one
 | GET | `/contacts/:id/timeline` | `READ_CONTACTS` |
 | GET | `/contacts/:id/campaigns` | `READ_CONTACTS` |
 | GET | `/contacts/:id/segments` | `READ_CONTACTS` |
-| POST | `/contacts/export` | `READ_CONTACTS` |
+| POST | `/contacts/export` | `READ_CONTACTS` (plus `AI_RESEARCH` with `filters.research`) |
 | POST | `/contacts/import/preview` | `WRITE_CONTACTS` |
 | POST | `/contacts/import/commit` | `BULK_CONTACTS` |
 | POST | `/contacts/imports` | `WRITE_CONTACTS` |
