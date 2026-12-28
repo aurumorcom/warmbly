@@ -2371,12 +2371,15 @@ func (r *contactRepository) DistinctCustomFieldKeys(ctx context.Context, orgID u
 	return keys, nil
 }
 
-// leadStatusClause builds the WHERE predicate for a derived lead status inside
-// ONE campaign, matching pg_contact Search's read-time derivation exactly:
-// unsubscribed > bounced > replied > failed > completed > processing(active) >
-// queued(pending). `cp` is the already-bound placeholder for that campaign id
-// (e.g. "$5"). Returns "" for an unknown status (the caller then applies no lead
-// filter).
+// researchCutoff rounds a cutoff up to microsecond precision for PostgreSQL timestamptz comparisons.
+func researchCutoff(t time.Time) time.Time {
+	floor := t.Truncate(time.Microsecond)
+	if floor.Before(t) {
+		return floor.Add(time.Microsecond)
+	}
+	return floor
+}
+
 // contactResearchClause builds the WHERE predicate for SearchContacts.Research
 // against each contact's latest row in contact_research_runs.
 func contactResearchClause(r *models.SearchContactsResearch, args []any, argIndex int) (string, []any, int) {
@@ -2405,12 +2408,12 @@ func contactResearchClause(r *models.SearchContactsResearch, args []any, argInde
 	}
 	if r.UpdatedAfter != nil {
 		conds = append(conds, fmt.Sprintf("lr.updated_at >= $%d", argIndex))
-		args = append(args, *r.UpdatedAfter)
+		args = append(args, researchCutoff(*r.UpdatedAfter))
 		argIndex++
 	}
 	if r.UpdatedBefore != nil {
 		conds = append(conds, fmt.Sprintf("lr.updated_at < $%d", argIndex))
-		args = append(args, *r.UpdatedBefore)
+		args = append(args, researchCutoff(*r.UpdatedBefore))
 		argIndex++
 	}
 	latestExpr := fmt.Sprintf(`EXISTS (
@@ -2430,6 +2433,12 @@ func contactResearchClause(r *models.SearchContactsResearch, args []any, argInde
 	return latestExpr, args, argIndex
 }
 
+// leadStatusClause builds the WHERE predicate for a derived lead status inside
+// ONE campaign, matching pg_contact Search's read-time derivation exactly:
+// unsubscribed > bounced > replied > failed > completed > processing(active) >
+// queued(pending). `cp` is the already-bound placeholder for that campaign id
+// (e.g. "$5"). Returns "" for an unknown status (the caller then applies no lead
+// filter).
 func leadStatusClause(status, cp string) string {
 	// EXISTS a progress row for (this campaign, this contact) with `col` set.
 	has := func(col string) string {

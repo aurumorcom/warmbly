@@ -49,6 +49,9 @@ func (h *Handler) ExportContacts(c *gin.Context) {
 		errx.Handle(c, errx.InvalidBody(err))
 		return
 	}
+	if !requireResearchFilterAccess(c, req.Filters) {
+		return
+	}
 
 	// Pre-set the headers BEFORE the service starts writing rows.
 	// Once any byte has been sent we can't change the content type or
