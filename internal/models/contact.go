@@ -947,25 +947,47 @@ type SearchContactsFilter struct {
 	Type  SearchContactsFilterType `json:"type"`
 }
 
+// ContactResearchNone matches contacts with no rows in contact_research_runs.
+const ContactResearchNone = "none"
+
+// ValidContactResearchFilterStatus reports whether s is accepted in SearchContactsResearch.Statuses.
+func ValidContactResearchFilterStatus(s string) bool {
+	switch s {
+	case ContactResearchNone, string(ResearchQueued), string(ResearchRunning),
+		string(ResearchSucceeded), string(ResearchFailed), string(ResearchNothingFound):
+		return true
+	default:
+		return false
+	}
+}
+
+// SearchContactsResearch filters contacts by their latest row in contact_research_runs.
+type SearchContactsResearch struct {
+	Statuses      []string   `json:"statuses,omitempty"`       // none | queued | running | succeeded | failed | nothing_found
+	UpdatedAfter  *time.Time `json:"updated_after,omitempty"`  // Latest run updated_at >= this time
+	UpdatedBefore *time.Time `json:"updated_before,omitempty"` // Latest run updated_at < this time
+}
+
 type SearchContacts struct {
-	Query              string                 `json:"query"`                // Text search across core fields
-	CustomFieldFilters []SearchContactsFilter `json:"custom_field_filters"` // Custom Field Filters
-	CampaignIDs        []string               `json:"campaign_ids"`         // Contacts must be in ALL these campaigns
-	LeadStatus         string                 `json:"lead_status"`          // Filter by derived lead status; requires exactly one campaign_id
-	Engagement         string                 `json:"engagement"`           // Filter by lead engagement (opened, not_opened, ...); ANDed with lead_status; requires exactly one campaign_id
-	CategoryIDs        []string               `json:"category_ids"`         // Contacts must have ALL these categories
-	SegmentIDs         []string               `json:"segment_ids"`          // Contacts must be members of ALL these segments
-	MinCampaigns       *int                   `json:"min_campaigns"`        // Minimum number of associated campaigns
-	MaxCampaigns       *int                   `json:"max_campaigns"`        // Maximum number of associated campaigns
-	Subscribed         *bool                  `json:"subscribed"`           // Filter by subscription status
-	VerificationStatus string                 `json:"verification_status"`  // Filter by verification verdict: valid | risky | invalid | unknown
-	MailHosts          []string               `json:"mail_hosts"`           // Contacts whose inbox host is any of these; "" matches not detected yet
-	CreatedAfter       *time.Time             `json:"created_after"`        // Contacts created after this date
-	CreatedBefore      *time.Time             `json:"created_before"`       // Contacts created before this date
-	UpdatedAfter       *time.Time             `json:"updated_after"`        // Contacts updated after this date
-	UpdatedBefore      *time.Time             `json:"updated_before"`       // Contacts updated before this date
-	SortBy             string                 `json:"sort_by"`              // A column name (created_at, first_name, company, ...) or "custom:<key>" for a custom field
-	Reverse            bool                   `json:"reverse"`              // Ascending when true; the default is descending
+	Query              string                  `json:"query"`                // Text search across core fields
+	CustomFieldFilters []SearchContactsFilter  `json:"custom_field_filters"` // Custom Field Filters
+	CampaignIDs        []string                `json:"campaign_ids"`         // Contacts must be in ALL these campaigns
+	LeadStatus         string                  `json:"lead_status"`          // Filter by derived lead status; requires exactly one campaign_id
+	Engagement         string                  `json:"engagement"`           // Filter by lead engagement (opened, not_opened, ...); ANDed with lead_status; requires exactly one campaign_id
+	CategoryIDs        []string                `json:"category_ids"`         // Contacts must have ALL these categories
+	SegmentIDs         []string                `json:"segment_ids"`          // Contacts must be members of ALL these segments
+	MinCampaigns       *int                    `json:"min_campaigns"`        // Minimum number of associated campaigns
+	MaxCampaigns       *int                    `json:"max_campaigns"`        // Maximum number of associated campaigns
+	Subscribed         *bool                   `json:"subscribed"`           // Filter by subscription status
+	VerificationStatus string                  `json:"verification_status"`  // Filter by verification verdict: valid | risky | invalid | unknown
+	MailHosts          []string                `json:"mail_hosts"`           // Contacts whose inbox host is any of these; "" matches not detected yet
+	Research           *SearchContactsResearch `json:"research,omitempty"`   // Filter by latest contact_research_runs state
+	CreatedAfter       *time.Time              `json:"created_after"`        // Contacts created after this date
+	CreatedBefore      *time.Time              `json:"created_before"`       // Contacts created before this date
+	UpdatedAfter       *time.Time              `json:"updated_after"`        // Contacts updated after this date
+	UpdatedBefore      *time.Time              `json:"updated_before"`       // Contacts updated before this date
+	SortBy             string                  `json:"sort_by"`              // A column name (created_at, first_name, company, ...) or "custom:<key>" for a custom field
+	Reverse            bool                    `json:"reverse"`              // Ascending when true; the default is descending
 }
 
 type BulkEditContactsFieldType string

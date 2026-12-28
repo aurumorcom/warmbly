@@ -71499,6 +71499,37 @@
             },
             "description": "Contacts whose mail_host is any of these; \"\" matches contacts with no known provider (not checked yet, or a domain with no mail server). An unknown value is rejected with 400 invalid_mail_host."
           },
+          "research": {
+            "type": "object",
+            "description": "Filter by each contact's latest row in contact_research_runs. When \"none\" is combined with other statuses, contacts with no runs match alongside runs matching the remaining statuses and time bounds.",
+            "properties": {
+              "statuses": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "queued",
+                    "running",
+                    "succeeded",
+                    "failed",
+                    "nothing_found"
+                  ]
+                },
+                "description": "Match contacts with no research runs (\"none\") or whose latest run has one of these statuses. An unknown value is rejected with 400 invalid_research_status."
+              },
+              "updated_after": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Match contacts whose latest run has updated_at at or after this RFC 3339 timestamp."
+              },
+              "updated_before": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Match contacts whose latest run has updated_at before this RFC 3339 timestamp."
+              }
+            }
+          },
           "subscribed": {
             "type": "boolean"
           },

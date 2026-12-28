@@ -1580,6 +1580,13 @@ func (r *contactRepository) buildContactFilter(ctx context.Context, orgID string
 		args = append(args, filters.MailHosts)
 		argIndex++
 	}
+	if filters.Research != nil {
+		if clause, nextArgs, nextIdx := contactResearchClause(filters.Research, args, argIndex); clause != "" {
+			whereClauses = append(whereClauses, clause)
+			args = nextArgs
+			argIndex = nextIdx
+		}
+	}
 
 	// -----------------------------
 	// Date filters
@@ -2370,6 +2377,59 @@ func (r *contactRepository) DistinctCustomFieldKeys(ctx context.Context, orgID u
 // queued(pending). `cp` is the already-bound placeholder for that campaign id
 // (e.g. "$5"). Returns "" for an unknown status (the caller then applies no lead
 // filter).
+// contactResearchClause builds the WHERE predicate for SearchContacts.Research
+// against each contact's latest row in contact_research_runs.
+func contactResearchClause(r *models.SearchContactsResearch, args []any, argIndex int) (string, []any, int) {
+	if r == nil || (len(r.Statuses) == 0 && r.UpdatedAfter == nil && r.UpdatedBefore == nil) {
+		return "", args, argIndex
+	}
+	var includeNone bool
+	var runStatuses []string
+	for _, s := range r.Statuses {
+		if s == models.ContactResearchNone {
+			includeNone = true
+			continue
+		}
+		runStatuses = append(runStatuses, s)
+	}
+	const noneExpr = "NOT EXISTS (SELECT 1 FROM contact_research_runs rr WHERE rr.org_id = c.organization_id AND rr.contact_id = c.id)"
+	if includeNone && len(runStatuses) == 0 {
+		return noneExpr, args, argIndex
+	}
+
+	var conds []string
+	if len(runStatuses) > 0 {
+		conds = append(conds, fmt.Sprintf("lr.status = ANY($%d)", argIndex))
+		args = append(args, runStatuses)
+		argIndex++
+	}
+	if r.UpdatedAfter != nil {
+		conds = append(conds, fmt.Sprintf("lr.updated_at >= $%d", argIndex))
+		args = append(args, *r.UpdatedAfter)
+		argIndex++
+	}
+	if r.UpdatedBefore != nil {
+		conds = append(conds, fmt.Sprintf("lr.updated_at < $%d", argIndex))
+		args = append(args, *r.UpdatedBefore)
+		argIndex++
+	}
+	latestExpr := fmt.Sprintf(`EXISTS (
+		SELECT 1 FROM (
+			SELECT rr.status, rr.updated_at
+			FROM contact_research_runs rr
+			WHERE rr.org_id = c.organization_id AND rr.contact_id = c.id
+			ORDER BY rr.created_at DESC, rr.id DESC
+			LIMIT 1
+		) lr
+		WHERE %s
+	)`, strings.Join(conds, " AND "))
+
+	if includeNone {
+		return "(" + noneExpr + " OR " + latestExpr + ")", args, argIndex
+	}
+	return latestExpr, args, argIndex
+}
+
 func leadStatusClause(status, cp string) string {
 	// EXISTS a progress row for (this campaign, this contact) with `col` set.
 	has := func(col string) string {

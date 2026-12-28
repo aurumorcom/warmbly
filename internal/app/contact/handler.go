@@ -140,6 +140,9 @@ func (s *contactService) Search(ctx context.Context, orgID, cursor, category, li
 	if err := validateMailHosts(filters); err != nil {
 		return nil, err
 	}
+	if err := validateResearchFilter(filters); err != nil {
+		return nil, err
+	}
 
 	return s.contactRepository.Search(ctx, orgID, categoryId, cursorPos, filters, limitN)
 }
@@ -165,6 +168,22 @@ func validateMailHosts(filters models.SearchContacts) *errx.Error {
 		if !mailhost.Valid(h) {
 			return errx.NewWithIdentifier(errx.BadRequest, "invalid_mail_host", "invalid mail_hosts: unknown provider "+strconv.Quote(h))
 		}
+	}
+	return nil
+}
+
+// validateResearchFilter refuses unknown research statuses and inverted updated_at bounds.
+func validateResearchFilter(filters models.SearchContacts) *errx.Error {
+	if filters.Research == nil {
+		return nil
+	}
+	for _, s := range filters.Research.Statuses {
+		if !models.ValidContactResearchFilterStatus(s) {
+			return errx.NewWithIdentifier(errx.BadRequest, "invalid_research_status", "invalid research.statuses: unknown status "+strconv.Quote(s))
+		}
+	}
+	if filters.Research.UpdatedAfter != nil && filters.Research.UpdatedBefore != nil && filters.Research.UpdatedAfter.After(*filters.Research.UpdatedBefore) {
+		return errx.New(errx.BadRequest, "invalid research: updated_after must not be after updated_before")
 	}
 	return nil
 }
