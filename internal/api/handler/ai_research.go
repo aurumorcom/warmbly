@@ -6,12 +6,7 @@
 package handler
 
 import (
-	"bytes"
-	"encoding/json"
-	"errors"
-	"io"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -99,107 +94,6 @@ func (h *Handler) ListContactResearch(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": runs})
-}
-
-// SearchContactResearch lists contacts and their research freshness without queuing work.
-func (h *Handler) SearchContactResearch(c *gin.Context) {
-	orgID := middleware.GetOrganizationID(c)
-	if orgID == nil {
-		errx.JSON(c, errx.New(errx.BadRequest, "no organization selected"))
-		return
-	}
-	query, err := url.ParseQuery(c.Request.URL.RawQuery)
-	if err != nil {
-		errResearchSearchQuery(c)
-		return
-	}
-	for key, values := range query {
-		if (key != "cursor" && key != "limit") || len(values) != 1 || (key == "limit" && values[0] == "") {
-			errResearchSearchQuery(c)
-			return
-		}
-	}
-	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10))
-	if err != nil {
-		errx.JSON(c, errx.InvalidBody(err))
-		return
-	}
-	var req models.ContactResearchSearchRequest
-	if err := decodeContactResearchSearch(body, &req); err != nil {
-		errx.JSON(c, errx.InvalidBody(err))
-		return
-	}
-	result, xerr := h.ContactService.SearchResearch(c.Request.Context(), *orgID, query.Get("cursor"), query.Get("limit"), req)
-	if xerr != nil {
-		errx.JSON(c, xerr)
-		return
-	}
-	c.JSON(http.StatusOK, result)
-}
-
-func errResearchSearchQuery(c *gin.Context) {
-	errx.JSON(c, errx.NewWithIdentifier(errx.BadRequest, "invalid_research_search_pagination", "invalid research search query parameters"))
-}
-
-func decodeContactResearchSearch(body []byte, req *models.ContactResearchSearchRequest) error {
-	shape := json.NewDecoder(bytes.NewReader(body))
-	shape.UseNumber()
-	if err := validateResearchSearchJSON(shape, 0); err != nil {
-		return err
-	}
-	if _, err := shape.Token(); err != io.EOF {
-		return errors.New("research search requires exactly one JSON object")
-	}
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(req); err != nil {
-		return err
-	}
-	return errx.ValidateText(req)
-}
-
-func validateResearchSearchJSON(decoder *json.Decoder, depth int) error {
-	if depth > 16 {
-		return errors.New("research search JSON nesting is too deep")
-	}
-	token, err := decoder.Token()
-	if err != nil {
-		return err
-	}
-	if token == nil || (depth == 0 && token != json.Delim('{')) {
-		return errors.New("research search requires a JSON object without null values")
-	}
-	delim, ok := token.(json.Delim)
-	if !ok {
-		return nil
-	}
-	seen := make(map[string]struct{})
-	for decoder.More() {
-		if delim == '{' {
-			member, err := decoder.Token()
-			if err != nil {
-				return err
-			}
-			key, ok := member.(string)
-			if !ok || strings.IndexFunc(key, func(r rune) bool { return r > 127 }) >= 0 {
-				return errors.New("invalid research search JSON member")
-			}
-			// Struct decoding matches member names case-insensitively.
-			key = strings.ToLower(key)
-			if _, exists := seen[key]; exists {
-				return errors.New("duplicate research search JSON member")
-			}
-			if key == "sort_by" || key == "reverse" {
-				return errors.New("research search has a fixed sort order")
-			}
-			seen[key] = struct{}{}
-		}
-		if err := validateResearchSearchJSON(decoder, depth+1); err != nil {
-			return err
-		}
-	}
-	_, err = decoder.Token()
-	return err
 }
 
 // BatchResearch — POST /contacts/research/batch

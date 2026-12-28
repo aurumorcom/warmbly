@@ -98,6 +98,9 @@ func (h *Handler) SearchContacts(c *gin.Context) {
 		errx.Handle(c, errx.InvalidBody(err))
 		return
 	}
+	if !requireResearchFilterAccess(c, &data) {
+		return
+	}
 
 	resp, err := h.ContactService.Search(c.Request.Context(), orgID.String(), cursor, category, limit, data)
 	if err != nil {

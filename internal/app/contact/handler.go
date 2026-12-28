@@ -2,9 +2,6 @@ package contact
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/json"
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -143,110 +140,11 @@ func (s *contactService) Search(ctx context.Context, orgID, cursor, category, li
 	if err := validateMailHosts(filters); err != nil {
 		return nil, err
 	}
+	if err := validateResearchFilter(filters); err != nil {
+		return nil, err
+	}
 
 	return s.contactRepository.Search(ctx, orgID, categoryId, cursorPos, filters, limitN)
-}
-
-func (s *contactService) SearchResearch(ctx context.Context, orgID uuid.UUID, cursor, limit string, req models.ContactResearchSearchRequest) (*models.ContactResearchSearchResult, *errx.Error) {
-	invalidPage := func(message string) *errx.Error {
-		return errx.NewWithIdentifier(errx.BadRequest, "invalid_research_search_pagination", message)
-	}
-	pageSize := 100
-	if limit != "" {
-		n, err := strconv.ParseUint(limit, 10, 16)
-		if err != nil || n < 1 || n > 500 {
-			return nil, invalidPage("limit must be an integer from 1 to 500")
-		}
-		pageSize = int(n)
-	}
-	if xerr := normalizeResearchSearch(&req); xerr != nil {
-		return nil, xerr
-	}
-	encoded, err := json.Marshal(req)
-	if err != nil {
-		return nil, errx.InternalError()
-	}
-	key := fmt.Sprintf("research-v1:%x", sha256.Sum256(append([]byte(orgID.String()), encoded...)))
-	q := models.ContactResearchSearchQuery{ContactResearchSearchRequest: req, Limit: pageSize}
-	if cursor != "" {
-		if len(cursor) > 512 {
-			return nil, invalidPage("invalid cursor")
-		}
-		pos, xerr := paging.DecodeSortCursor(cursor)
-		if xerr != nil || pos == nil || pos.Sort != key || pos.ID == uuid.Nil {
-			return nil, invalidPage("invalid cursor or changed filters")
-		}
-		q.After = &models.ContactResearchSearchPosition{ID: pos.ID}
-		if pos.Value != nil {
-			t, err := time.Parse(time.RFC3339Nano, *pos.Value)
-			if err != nil {
-				return nil, invalidPage("invalid cursor timestamp")
-			}
-			q.After.LastCheckedAt = &t
-		}
-	}
-	rows, xerr := s.contactRepository.SearchResearch(ctx, orgID, q)
-	if xerr != nil {
-		return nil, xerr
-	}
-	if rows == nil {
-		rows = []models.ContactResearchSearchRow{}
-	}
-	result := &models.ContactResearchSearchResult{Data: rows}
-	if len(rows) > pageSize {
-		result.Data = rows[:pageSize]
-		last := rows[pageSize-1]
-		var value *string
-		if t := last.Research.LastCheckedAt; t != nil {
-			stamp := t.UTC().Format(time.RFC3339Nano)
-			value = &stamp
-		}
-		result.Pagination.HasMore = true
-		result.Pagination.NextCursor = paging.EncodeSort(key, value, last.ID)
-	}
-	return result, nil
-}
-
-func normalizeResearchSearch(req *models.ContactResearchSearchRequest) *errx.Error {
-	if req.Research.IncludeNeverChecked != nil && req.Research.CheckedBefore == nil {
-		return errx.NewWithIdentifier(errx.BadRequest, "invalid_research_search_filter", "include_never_checked requires checked_before")
-	}
-	f := &req.Filters
-	for _, ids := range []*[]string{&f.CampaignIDs, &f.CategoryIDs, &f.SegmentIDs} {
-		if len(*ids) == 0 {
-			*ids = nil
-			continue
-		}
-		normalized := make([]string, len(*ids))
-		for i, raw := range *ids {
-			id, err := uuid.Parse(raw)
-			if err != nil || id == uuid.Nil {
-				return errx.NewWithIdentifier(errx.BadRequest, "invalid_research_search_filter", "contact filter IDs must be UUIDs")
-			}
-			normalized[i] = id.String()
-		}
-		*ids = normalized
-	}
-	if len(f.CustomFieldFilters) == 0 {
-		f.CustomFieldFilters = nil
-	}
-	if len(f.MailHosts) == 0 {
-		f.MailHosts = nil
-	}
-	for _, field := range []**time.Time{&f.CreatedAfter, &f.CreatedBefore, &f.UpdatedAfter, &f.UpdatedBefore, &req.Research.CheckedBefore, &req.Research.NoFailureSince} {
-		if *field == nil {
-			continue
-		}
-		t := (*field).UTC()
-		if t.Year() < 0 || t.Year() > 9999 {
-			return errx.NewWithIdentifier(errx.BadRequest, "invalid_research_search_filter", "filter timestamps must remain within years 0000 through 9999 after UTC normalization")
-		}
-		*field = &t
-	}
-	if xerr := validateLeadFilters(*f); xerr != nil {
-		return xerr
-	}
-	return validateMailHosts(*f)
 }
 
 // validateSort rejects a custom-field sort whose key could never name a field.
@@ -270,6 +168,22 @@ func validateMailHosts(filters models.SearchContacts) *errx.Error {
 		if !mailhost.Valid(h) {
 			return errx.NewWithIdentifier(errx.BadRequest, "invalid_mail_host", "invalid mail_hosts: unknown provider "+strconv.Quote(h))
 		}
+	}
+	return nil
+}
+
+// validateResearchFilter refuses unknown research statuses and inverted updated_at bounds.
+func validateResearchFilter(filters models.SearchContacts) *errx.Error {
+	if filters.Research == nil {
+		return nil
+	}
+	for _, s := range filters.Research.Statuses {
+		if !models.ValidContactResearchFilterStatus(s) {
+			return errx.NewWithIdentifier(errx.BadRequest, "invalid_research_status", "invalid research.statuses: unknown status "+strconv.Quote(s))
+		}
+	}
+	if filters.Research.UpdatedAfter != nil && filters.Research.UpdatedBefore != nil && filters.Research.UpdatedAfter.After(*filters.Research.UpdatedBefore) {
+		return errx.New(errx.BadRequest, "invalid research: updated_after must not be after updated_before")
 	}
 	return nil
 }

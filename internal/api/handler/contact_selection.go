@@ -5,9 +5,22 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/warmbly/warmbly/internal/api/middleware"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 )
+
+// requireResearchFilterAccess gates API-key callers using filters.Research behind AI_RESEARCH.
+func requireResearchFilterAccess(c *gin.Context, filters *models.SearchContacts) bool {
+	if filters == nil || filters.Research == nil {
+		return true
+	}
+	if perms := middleware.GetAPIKeyPermissions(c); perms != 0 && !models.HasAPIPermission(perms, models.APIPermAIResearch) {
+		errx.Handle(c, errx.New(errx.Forbidden, "API key lacks required permission: AI_RESEARCH"))
+		return false
+	}
+	return true
+}
 
 // resolveContactSelection turns a bulk request's selection into the contact ids
 // the action applies to: the explicit list as sent, or everything matching the
@@ -28,6 +41,9 @@ func (h *Handler) resolveContactSelection(c *gin.Context, orgID uuid.UUID, sel m
 		return sel.Contacts, true
 	}
 
+	if !requireResearchFilterAccess(c, sel.Filters) {
+		return nil, false
+	}
 	if h.ContactService == nil {
 		errx.Handle(c, errx.InternalError())
 		return nil, false
