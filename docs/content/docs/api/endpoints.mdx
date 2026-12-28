@@ -565,10 +565,10 @@ The `cc` calls under the same path set the contacts copied on every email to one
 | GET | `/contacts/custom-fields` | `READ_CONTACTS` |
 | GET | `/contacts/lookup` | `READ_CONTACTS` (plus `READ_UNIBOX` with `thread_id`) |
 | POST | `/contacts` | `WRITE_CONTACTS` |
-| DELETE | `/contacts` | `BULK_CONTACTS` (plus `AI_RESEARCH` with `filters.research`) |
-| PATCH | `/contacts` | `BULK_CONTACTS` (plus `AI_RESEARCH` with `filters.research`) |
+| DELETE | `/contacts` | `BULK_CONTACTS` (plus `AI_RESEARCH` with `all: true` and non-null `filters.research`) |
+| PATCH | `/contacts` | `BULK_CONTACTS` (plus `AI_RESEARCH` with `all: true` and non-null `filters.research`) |
 | GET | `/contacts/verification` | `READ_CONTACTS` |
-| POST | `/contacts/verification` | `BULK_CONTACTS` (plus `AI_RESEARCH` with `filters.research`) |
+| POST | `/contacts/verification` | `BULK_CONTACTS` (plus `AI_RESEARCH` with `all: true` and non-null `filters.research`) |
 | GET | `/contacts/:id` | `READ_CONTACTS` |
 | PATCH | `/contacts/:id` | `WRITE_CONTACTS` |
 | DELETE | `/contacts/:id` | `WRITE_CONTACTS` |
