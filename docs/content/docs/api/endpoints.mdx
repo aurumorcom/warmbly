@@ -597,7 +597,6 @@ The `cc` calls under the same path set the contacts copied on every email to one
 | POST | `/contacts/:id/research` | `AI_RESEARCH` |
 | GET | `/contacts/:id/research` | `AI_RESEARCH` |
 | POST | `/contacts/research/batch` | `AI_RESEARCH` |
-| POST | `/contacts/research/search` | `READ_CONTACTS` and `AI_RESEARCH` |
 
 `PATCH /contacts/imports/:id` and `POST /contacts/imports/:id/start` take an optional `expected_updated_at`, the import's `updated_at` as last read. A draft that has changed since answers `409` `contact_import_draft_changed` and nothing is written. Without it both behave as before. See [save a draft](./reference/contacts.mdx#save-a-draft).
 

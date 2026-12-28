@@ -18,47 +18,6 @@ const (
 	ResearchNothingFound ResearchStatus = "nothing_found"
 )
 
-// ContactResearchSearchRequest combines contact predicates with research freshness.
-type ContactResearchSearchRequest struct {
-	Filters  SearchContacts         `json:"filters"`
-	Research ContactResearchFilters `json:"research"`
-}
-
-type ContactResearchFilters struct {
-	CheckedBefore       *time.Time `json:"checked_before"`
-	IncludeNeverChecked *bool      `json:"include_never_checked"`
-	InFlight            *bool      `json:"in_flight"`
-	NoFailureSince      *time.Time `json:"no_failure_since"`
-}
-
-type ContactResearchSearchMetadata struct {
-	LastCheckedAt   *time.Time      `json:"last_checked_at"`
-	LastCheckStatus *ResearchStatus `json:"last_check_status"`
-	LastSucceededAt *time.Time      `json:"last_succeeded_at"`
-	InFlight        bool            `json:"in_flight"`
-}
-
-type ContactResearchSearchRow struct {
-	ID       uuid.UUID                     `json:"id"`
-	Research ContactResearchSearchMetadata `json:"research"`
-}
-
-type ContactResearchSearchResult struct {
-	Data       []ContactResearchSearchRow `json:"data"`
-	Pagination Pagination                 `json:"pagination"`
-}
-
-type ContactResearchSearchPosition struct {
-	LastCheckedAt *time.Time
-	ID            uuid.UUID
-}
-
-type ContactResearchSearchQuery struct {
-	ContactResearchSearchRequest
-	After *ContactResearchSearchPosition
-	Limit int
-}
-
 // ContactResearchRun is one research attempt against a contact.
 type ContactResearchRun struct {
 	ID             uuid.UUID      `json:"id"`
