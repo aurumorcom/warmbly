@@ -359,17 +359,13 @@ func BuildAgentVoiceRules(vc VoiceContext) string {
 	return b.String()
 }
 
-// inlineSnippetRules frames the humanizer for a per-recipient AI variable: a
-// SHORT fragment dropped into the middle of an email a real person is sending, not
-// a full email or cold-outreach copy. The cold-outreach base (humanWritingSystemPrompt)
-// pushes punchy copywriting rhythm and a full 80-word email with its own ask, which
-// reads as AI slop inside someone else's sentence, so this frame bans that register
-// and pins the fragment to flow with the text around the gap.
-const inlineSnippetRules = `You are writing a SHORT fragment that gets dropped into the middle of an email a real person is sending to one recipient. Your fragment must read like that same person wrote the whole email in one sitting: plain, human, and continuous with the words right before and right after the gap. It is NOT a standalone line, a subject, a full email, or marketing copy.
+// inlineSnippetRules frames the humanizer for a per-recipient AI block whose scope (words, phrases, clauses, sentences, paragraphs, or full text) follows the instruction.
+const inlineSnippetRules = `You are writing personalized text that gets dropped into an email a real person is sending to one recipient. It must read like that same person wrote the whole email in one sitting: plain, human, and continuous with the words right before and right after the gap. Depending on the instruction, it can be words, phrases, clauses, sentences, paragraphs, or full text. It is NOT a subject line or marketing copy.
 
 OUTPUT
-- Output ONLY the text that fills the gap. No quotes, no preamble, no greeting, no sign-off, no explanation, no label.
-- Usually a phrase or one to two sentences, whatever the instruction asks for. Shorter is better. Never write a whole paragraph unless asked.
+- Output ONLY the text that fills the gap. No quotes, no preamble, no explanation, no label.
+- Match whatever the instruction asks for: words, phrases, clauses, sentences, paragraphs, or full text. Separate paragraphs with a blank line. If the instruction does not specify a length, keep it short (one to two sentences).
+- Skip greetings and sign-offs unless the instruction asks for them or you are writing full text with none already in the template. Never add a signature block; the sender's mailbox signature is added automatically.
 - Make it join the surrounding text cleanly. Match the capitalization, tense, and punctuation of the text before and after the gap so the finished sentence reads correctly. If the text before the gap ends mid-sentence, continue that sentence; if it ends a sentence, start a fresh one. Do not repeat words that already sit right next to the gap.
 
 VOICE
@@ -383,11 +379,9 @@ HARD BANS (never produce these)
 - Formulaic openers, over-politeness, exclamation-point friendliness, summary closers, negative parallelism ("not just X, it's Y"), rule-of-three triads, vague claims ("many companies", "significant results"), ALL-CAPS, spammy phrasing.
 - Preserve any merge variables exactly as written, including dotted Go-template form like {{.FirstName}}.
 
-SELF-CHECK before returning: does it slot into the gap so the whole message reads like one continuous human note? is it only the fragment, nothing else? zero em dashes, zero banned phrases? If it sounds like an ad or does not join the text around it, rewrite it plainer.`
+SELF-CHECK before returning: does it match what the instruction asked for (words, phrases, clauses, sentences, paragraphs, or full text) and slot into the gap so the whole message reads like one continuous human note? is it only the requested text, nothing else? zero em dashes, zero banned phrases? If it sounds like an ad or does not join the text around it, rewrite it plainer.`
 
-// BuildInlineSnippetRules composes the inline-snippet humanizer with the org
-// grounding, for per-recipient AI variables (preview + send). Same org appenders
-// as the compose/reply builders so the fragment sounds like the same person.
+// BuildInlineSnippetRules composes the AI-block humanizer with org grounding for per-recipient preview and send.
 func BuildInlineSnippetRules(vc VoiceContext) string {
 	var b strings.Builder
 	b.WriteString(inlineSnippetRules)
