@@ -70,13 +70,16 @@ require (
 
 require github.com/aws/aws-sdk-go-v2/service/cloudwatch v1.75.3
 
-require github.com/aws/aws-sdk-go-v2/service/autoscaling v1.82.0
+require (
+	github.com/JohannesKaufmann/html-to-markdown/v2 v2.5.3
+	github.com/aws/aws-sdk-go-v2/service/autoscaling v1.82.0
+	github.com/projectdiscovery/wappalyzergo v0.3.16
+)
 
 require (
 	github.com/JohannesKaufmann/dom v0.3.2 // indirect
-	github.com/JohannesKaufmann/html-to-markdown/v2 v2.5.3 // indirect
-	github.com/projectdiscovery/wappalyzergo v0.3.16 // indirect
 	go.opentelemetry.io/otel/log v1.47.0 // indirect
+	lukechampine.com/uint128 v1.2.0 // indirect
 )
 
 require (
@@ -130,6 +133,7 @@ require (
 	github.com/hamba/avro/v2 v2.31.0 // indirect
 	github.com/hashicorp/golang-lru/v2 v2.0.7 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
+	github.com/ip2location/ip2location-go/v9 v9.8.0
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/puddle/v2 v2.2.2 // indirect
