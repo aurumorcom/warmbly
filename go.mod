@@ -75,6 +75,7 @@ require github.com/aws/aws-sdk-go-v2/service/autoscaling v1.82.0
 require (
 	github.com/JohannesKaufmann/dom v0.3.2 // indirect
 	github.com/JohannesKaufmann/html-to-markdown/v2 v2.5.3 // indirect
+	github.com/projectdiscovery/wappalyzergo v0.3.16 // indirect
 	go.opentelemetry.io/otel/log v1.47.0 // indirect
 )
 

@@ -9,11 +9,14 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	htmltomarkdown "github.com/JohannesKaufmann/html-to-markdown/v2"
 	"github.com/JohannesKaufmann/html-to-markdown/v2/converter"
+	wappalyzer "github.com/projectdiscovery/wappalyzergo"
 
 	"github.com/warmbly/warmbly/internal/app/webhook"
 	"github.com/warmbly/warmbly/internal/models"
@@ -23,26 +26,31 @@ import (
 )
 
 const (
-	fetchMaxBytes           = 2 << 20 // 2 MB cap on a fetched page
-	fetchMaxRunes           = 16000
-	fetchFallbackMinRunes   = 200
-	fetchFallbackFloorRunes = 80
-	fetchTimeout            = 10 * time.Second
-	fetchCacheTTL           = 15 * time.Minute
-	fetchCachePrefx         = "aitools:fetch:"
+	fetchMaxBytes            = 2 << 20 // 2 MB cap on a fetched page
+	fetchMaxRunes            = 16000
+	fetchMinRunes            = 200
+	fetchEmptyRunes          = 80
+	fetchTimeout             = 10 * time.Second
+	fetchCacheTTL            = 15 * time.Minute
+	fetchCachePrefx          = "aitools:fetch:"
+	wappalyzerCatJSFramework = 12
 )
 
 var wsCollapse = regexp.MustCompile(`[ \t]*\n\s*\n\s*`)
 
-var jsShellMarkers = []string{
-	`id="__next"`,
-	`id="root"`,
-	`id="app"`,
-	`id="__nuxt"`,
-	`data-reactroot`,
-	`enable javascript`,
-	`requires javascript`,
-	`javascript is required`,
+var (
+	wappalyzerOnce   sync.Once
+	wappalyzerClient *wappalyzer.Wappalyze
+)
+
+// getWappalyzer lazily compiles the embedded fingerprint database once per process.
+func getWappalyzer() *wappalyzer.Wappalyze {
+	wappalyzerOnce.Do(func() {
+		if wc, err := wappalyzer.New(); err == nil {
+			wappalyzerClient = wc
+		}
+	})
+	return wappalyzerClient
 }
 
 func (d Deps) registerWebTools(r *Registry) {
@@ -150,7 +158,7 @@ func (d Deps) fetchURL(ctx context.Context, _ Invocation, args json.RawMessage) 
 		text = htmlToMarkdown(rawBody, finalURL)
 	}
 
-	if d.Reader != nil && (webread.Blocked(status) || (status >= 200 && status < 300 && isHTML && needsJSRender(rawBody, text))) {
+	if d.Reader != nil && (webread.Blocked(status) || (status >= 200 && status < 300 && isHTML && needsJSRender(resp.Header, body, text))) {
 		p, rerr := d.Reader.Read(ctx, raw)
 		if errors.Is(rerr, webread.ErrNotPublic) {
 			return "", rerr
@@ -198,17 +206,20 @@ func htmlToMarkdown(rawHTML, baseURL string) string {
 }
 
 // needsJSRender reports whether a 2xx HTML response is a thin or JS-rendered shell.
-func needsJSRender(rawHTML, markdown string) bool {
+func needsJSRender(headers http.Header, body []byte, markdown string) bool {
 	n := len([]rune(strings.TrimSpace(markdown)))
-	if n >= fetchFallbackMinRunes {
+	if n >= fetchMinRunes {
 		return false
 	}
-	if n < fetchFallbackFloorRunes {
+	if n < fetchEmptyRunes {
 		return true
 	}
-	lower := strings.ToLower(rawHTML)
-	for _, marker := range jsShellMarkers {
-		if strings.Contains(lower, marker) {
+	wc := getWappalyzer()
+	if wc == nil {
+		return false
+	}
+	for _, info := range wc.FingerprintWithCats(headers, body) {
+		if slices.Contains(info.Cats, wappalyzerCatJSFramework) {
 			return true
 		}
 	}
