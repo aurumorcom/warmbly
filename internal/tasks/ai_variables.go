@@ -33,8 +33,9 @@ import (
 // token. instant blocks cost CostWritingAssistant; research blocks cost
 // CostResearchRun. The prompt is itself a template rendered against the contact.
 const (
-	aiVarMaxTokens = 400
-	aiVarTimeout   = 20 * time.Second
+	// AIVarMaxTokens caps per-recipient AI block output so multi-paragraph and full-body instructions fit without truncation.
+	AIVarMaxTokens = 1200
+	aiVarTimeout   = 30 * time.Second
 
 	// Research-mode bounds: a small web budget + iteration cap keep send-time
 	// cost and latency contained while still allowing a real lookup.
@@ -320,7 +321,7 @@ func (s *tasksService) generateAIVariableCompletion(ctx context.Context, orgID u
 		System:      system,
 		Prompt:      prompt,
 		Model:       model,
-		MaxTokens:   aiVarMaxTokens,
+		MaxTokens:   AIVarMaxTokens,
 		Temperature: generation.Deterministic(),
 	})
 	if gerr != nil {
@@ -352,10 +353,9 @@ func (s *tasksService) generateAIVariableResearch(ctx context.Context, orgID uui
 		return "", credits.Usage{}, errAIVarNoTools
 	}
 
-	// Same inline-snippet humanizer as the completion path, plus a research rider
-	// that scopes the web tools and pins facts to what's actually found.
+	// Same AI-block humanizer as the completion path, plus a research rider scoping web tools and pinning facts.
 	system := generation.BuildInlineSnippetRules(vc) +
-		" Use search_web and fetch_url within budget to find a specific, recent, verifiable detail about this contact or their company, then STOP calling tools and write the fragment. Never invent facts; if nothing specific turns up, write a safe line from the contact's known fields." +
+		" Use search_web and fetch_url within budget to find a specific, recent, verifiable detail about this contact or their company, then STOP calling tools and write what the instruction asks for. Never invent facts; if nothing specific turns up, write a safe line from the contact's known fields." +
 		aiVarUntrustedRider
 	var userB strings.Builder
 	userB.WriteString("Instruction: ")
@@ -367,7 +367,7 @@ func (s *tasksService) generateAIVariableResearch(ctx context.Context, orgID uui
 	userB.WriteString("\n\nContact data:\n")
 	userB.WriteString(aiFenceUntrusted(contactAIContext(contact)))
 	userB.WriteString(aiVarGapBlock(before, after))
-	userB.WriteString("\n\nResearch within budget, then write only the fragment that fills the gap.")
+	userB.WriteString("\n\nResearch within budget, then write only the text requested for the slot, matching the scope and length in the instruction.")
 	user := userB.String()
 
 	rctx, cancel := context.WithTimeout(ctx, aiVarResearchTimeout)
@@ -378,7 +378,7 @@ func (s *tasksService) generateAIVariableResearch(ctx context.Context, orgID uui
 		Tools:         tools,
 		Model:         model,
 		MaxIterations: aiVarResearchMaxIterations,
-		MaxTokens:     aiVarMaxTokens,
+		MaxTokens:     AIVarMaxTokens,
 	})
 	if rerr != nil {
 		return "", credits.Usage{}, rerr
@@ -398,7 +398,7 @@ func budgetedAIVarTool(def generation.ToolDef, remaining *int) generation.ToolDe
 	orig := def.Handler
 	def.Handler = func(ctx context.Context, args json.RawMessage) (string, error) {
 		if *remaining <= 0 {
-			return `{"error":"budget exhausted; stop researching and write the snippet now"}`, nil
+			return `{"error":"budget exhausted; stop researching and write the requested text now"}`, nil
 		}
 		*remaining--
 		return orig(ctx, args)
@@ -447,22 +447,16 @@ func clampHead(s string, n int) string {
 	return string(r[:n]) + "…"
 }
 
-// aiVarGapBlock renders the surrounding email as context so the fragment fits the
-// sentence it lands in. The email copy is the user's own template (not contact
-// data), so it is shown plainly, not fenced. Returns "" when there is nothing
-// around the block.
+// aiVarGapBlock renders surrounding template copy around ⟦GAP⟧; empty when the block stands alone.
 func aiVarGapBlock(before, after string) string {
 	if before == "" && after == "" {
 		return ""
 	}
-	return "\n\nHERE IS THE EMAIL SO FAR, with ⟦GAP⟧ marking exactly where your fragment goes. Write only what replaces ⟦GAP⟧ so the whole thing reads as one continuous message:\n" +
+	return "\n\nHERE IS THE EMAIL SO FAR, with ⟦GAP⟧ marking where your text goes. Write only what replaces ⟦GAP⟧, matching the scope and length in the instruction, so the whole thing reads as one continuous message:\n" +
 		before + " ⟦GAP⟧ " + after
 }
 
-// buildAIVariablePrompt frames the fragment call on the inline-snippet humanizer
-// (plain, no copywriting rhythm, fragment-only), then hands the model the
-// instruction, the contact fields, any web context (both fenced as untrusted
-// outside-workspace data), and the surrounding email so the fragment joins it.
+// buildAIVariablePrompt composes the AI-block rules with the instruction, fenced contact/web data, and surrounding email.
 func buildAIVariablePrompt(vc generation.VoiceContext, contact *models.Contact, research, instruction, web, before, after string) (system, prompt string) {
 	system = generation.BuildInlineSnippetRules(vc) + aiVarUntrustedRider
 
@@ -480,7 +474,7 @@ func buildAIVariablePrompt(vc generation.VoiceContext, contact *models.Contact, 
 	b.WriteString("\n\nContact data:\n")
 	b.WriteString(aiFenceUntrusted(contactAIContext(contact)))
 	b.WriteString(aiVarGapBlock(before, after))
-	b.WriteString("\n\nWrite only the fragment that fills the gap.")
+	b.WriteString("\n\nWrite only the text requested for the slot, matching the scope and length in the instruction.")
 	return system, b.String()
 }
 

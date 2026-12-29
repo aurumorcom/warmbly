@@ -26,12 +26,10 @@ import (
 	"github.com/warmbly/warmbly/internal/tasks"
 )
 
-// aiVarPreviewMaxPromptLen bounds the block prompt; aiVarPreviewMaxTokens caps
-// the completion (matches the send-path resolver).
+// aiVarPreviewMaxPromptLen bounds the block prompt; completion cap reuses tasks.AIVarMaxTokens.
 const (
 	aiVarPreviewMaxPromptLen = 8000
-	aiVarPreviewMaxTokens    = 400
-	aiVarPreviewTimeout      = 20 * time.Second
+	aiVarPreviewTimeout      = 30 * time.Second
 )
 
 type generationAIVariableRequest struct {
@@ -190,7 +188,7 @@ func (h *Handler) GenerateAIVariable(c *gin.Context) {
 		System:      system,
 		Prompt:      prompt,
 		Model:       model,
-		MaxTokens:   aiVarPreviewMaxTokens,
+		MaxTokens:   tasks.AIVarMaxTokens,
 		Temperature: generation.Deterministic(),
 	})
 	if gerr != nil || result == nil {
