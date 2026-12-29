@@ -290,6 +290,14 @@ function parseHandle(channel: ContactSocialChannel, raw: string | null | undefin
     }
 }
 
+/** True when raw is a YouTube URL that local parsing cannot resolve (e.g. youtu.be, /watch, /shorts). */
+export function isResolvableYouTubeUrl(raw: string | null | undefined): boolean {
+    const h = (raw ?? "").trim();
+    if (!h || !looksLikeUrl(h)) return false;
+    if (parseHandle("youtube", h)) return false;
+    return parseUrl(h, ["youtube.com", "youtu.be"]) !== null;
+}
+
 /** Why a handle does not fit its channel, or null when it does. Mirrors the server's check so a form can say so first. */
 export function handleProblem(channel: ContactSocialChannel, raw: string | null | undefined): string | null {
     if (!(raw ?? "").trim()) return null;

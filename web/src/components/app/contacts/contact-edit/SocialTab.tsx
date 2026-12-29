@@ -28,12 +28,13 @@ import { SocialProfileLink } from "@/components/app/social/SocialLinks";
 import { Avatar } from "@/components/app/social/parts";
 import { useConfirm } from "@/hooks/context/confirm";
 import { usePermission } from "@/hooks/usePermission";
+import resolveContactSocial from "@/lib/api/client/app/contacts/resolveContactSocial";
 import type { AppError } from "@/lib/api/client/normalizeError";
 import useUpdateContact from "@/lib/api/hooks/app/contacts/useUpdateContact";
 import { useSocialChannels, useSocialContactActivity } from "@/lib/api/hooks/app/social/useSocial";
 import type Contact from "@/lib/api/models/app/contacts/Contact";
 import type { ChannelSpec, ContactSocialChannel, SocialContactAction } from "@/lib/api/models/app/social/Social";
-import { CHANNELS, CONSENT_LABEL, HANDLE_HINT, HANDLE_PLACEHOLDER, PROFILE_ONLY_CHANNELS, channelLabel, consentLabel, handleProblem, isProfileOnlyChannel, orderedCatalog, profileUrl } from "@/lib/social/channels";
+import { CHANNELS, CONSENT_LABEL, HANDLE_HINT, HANDLE_PLACEHOLDER, PROFILE_ONLY_CHANNELS, channelLabel, consentLabel, handleProblem, isProfileOnlyChannel, isResolvableYouTubeUrl, orderedCatalog, profileUrl } from "@/lib/social/channels";
 import { socialErrorCode, socialErrorMessage, socialOutcomeLabel } from "@/lib/social/errors";
 import buildError from "@/lib/helper/buildError";
 import { cn } from "@/lib/utils";
@@ -214,13 +215,28 @@ function IdentityEditor({
     const [basis, setBasis] = React.useState(initialBasis);
     const [error, setError] = React.useState<string | null>(null);
     const [saving, setSaving] = React.useState(false);
+    const [resolving, setResolving] = React.useState(false);
     const bases = isProfileOnlyChannel(channel) ? [] : spec?.consent_bases?.length ? spec.consent_bases : spec?.consent_required ? Object.keys(CONSENT_LABEL) : [];
     const options = [
         { value: NO_BASIS, label: spec?.consent_required ? "No consent recorded" : "None" },
         ...bases.map((b) => ({ value: b, label: consentLabel(b) })),
     ];
+    const canResolveYouTube = channel === "youtube" && isResolvableYouTubeUrl(handle);
+    const resolve = async () => {
+        if (!canResolveYouTube || resolving) return;
+        setResolving(true);
+        setError(null);
+        try {
+            const res = await resolveContactSocial("youtube", handle.trim());
+            setHandle(res.handle);
+        } catch (e) {
+            setError(buildError(e as AppError));
+        } finally {
+            setResolving(false);
+        }
+    };
     const submit = async () => {
-        if (!handle.trim() || saving) return;
+        if (!handle.trim() || saving || resolving) return;
         const problem = handleProblem(channel, handle);
         if (problem) return void setError(problem);
         setSaving(true);
@@ -251,6 +267,19 @@ function IdentityEditor({
                 />
             </div>
             {!error && <p className="pl-6 text-[11px] text-slate-500">{HANDLE_HINT[channel]}</p>}
+            {canResolveYouTube && (
+                <div className="pl-6">
+                    <button
+                        type="button"
+                        onClick={() => void resolve()}
+                        disabled={resolving}
+                        className="h-7 rounded-md border border-sky-200 bg-sky-50 px-2.5 text-[11.5px] font-medium text-sky-700 hover:bg-sky-100 disabled:opacity-60 inline-flex items-center gap-1.5"
+                    >
+                        {resolving && <Loader2Icon className="size-3 animate-spin" />}
+                        Resolve channel
+                    </button>
+                </div>
+            )}
             {bases.length > 0 && (
                 <div className="flex items-center gap-2 pl-6">
                     <span className="shrink-0 text-[11.5px] text-slate-500">Consent</span>
@@ -269,7 +298,7 @@ function IdentityEditor({
                 </button>
                 <button
                     type="submit"
-                    disabled={!handle.trim() || saving}
+                    disabled={!handle.trim() || saving || resolving}
                     className="h-7 rounded-md bg-sky-600 px-2.5 text-[12px] font-medium text-white hover:bg-sky-700 disabled:bg-slate-200 disabled:text-slate-400 inline-flex items-center gap-1.5"
                 >
                     {saving && <Loader2Icon className="size-3 animate-spin" />}

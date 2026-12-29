@@ -2,13 +2,20 @@ package social
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/rs/zerolog/log"
 
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/graphkit"
+	"github.com/warmbly/warmbly/internal/pkg/safehttp"
 )
 
 // catalogTTL is how long GraphKit's channel catalog is reused before it is read again.
@@ -92,4 +99,55 @@ func offers(list []string, v string) bool { return slices.Contains(list, v) }
 // BuiltinChannels is the catalog an instance without the add-on answers with.
 func BuiltinChannels() *Channels {
 	return &Channels{Channels: builtinCatalog()}
+}
+
+const youtubeOEmbedMaxBytes = 64 << 10
+
+// ResolveYouTubeProfile resolves a YouTube handle, channel URL, or video/short URL (via public oEmbed) to a canonical handle and URL.
+func ResolveYouTubeProfile(ctx context.Context, raw string) (handle, profileURL string, err error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > 500 {
+		return "", "", errors.New("enter a YouTube handle or URL")
+	}
+	if h, _, ok := models.NormalizeSocialHandle(models.SocialYouTube, raw); ok {
+		return h, models.YouTubeProfileURL(h), nil
+	}
+	target := raw
+	if !strings.Contains(target, "://") {
+		target = "https://" + target
+	}
+	u, perr := url.Parse(target)
+	if perr != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", "", errors.New("not a YouTube URL")
+	}
+	host := strings.ToLower(u.Hostname())
+	if host != "youtube.com" && host != "www.youtube.com" && host != "m.youtube.com" && host != "youtu.be" {
+		return "", "", errors.New("only YouTube URLs can be resolved")
+	}
+	u.Scheme = "https"
+	u.Fragment = ""
+	endpoint := "https://www.youtube.com/oembed?url=" + url.QueryEscape(u.String()) + "&format=json"
+	req, rerr := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if rerr != nil {
+		return "", "", rerr
+	}
+	resp, derr := safehttp.PublicClient(4 * time.Second).Do(req)
+	if derr != nil {
+		return "", "", errors.New("could not reach YouTube to resolve that link")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", "", errors.New("YouTube could not resolve that link to a channel")
+	}
+	var payload struct {
+		AuthorURL string `json:"author_url"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, youtubeOEmbedMaxBytes)).Decode(&payload); err != nil {
+		return "", "", errors.New("could not read YouTube's response")
+	}
+	h, _, ok := models.NormalizeSocialHandle(models.SocialYouTube, payload.AuthorURL)
+	if !ok {
+		return "", "", errors.New("YouTube did not return a valid channel URL")
+	}
+	return h, models.YouTubeProfileURL(h), nil
 }
