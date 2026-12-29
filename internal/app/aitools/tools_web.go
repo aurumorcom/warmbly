@@ -36,7 +36,11 @@ const (
 	wappalyzerCatJSFramework = 12
 )
 
-var wsCollapse = regexp.MustCompile(`[ \t]*\n\s*\n\s*`)
+var (
+	mdLinkDest = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]*\)`)
+	mdAutoLink = regexp.MustCompile(`<https?://[^>]+>`)
+	mdBareURL  = regexp.MustCompile(`https?://\S+`)
+)
 
 var (
 	wappalyzerOnce   sync.Once
@@ -153,25 +157,45 @@ func (d Deps) fetchURL(ctx context.Context, _ Invocation, args json.RawMessage) 
 		finalURL = resp.Request.URL.String()
 	}
 	isHTML := strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "html")
-	text := strings.TrimSpace(rawBody)
-	if isHTML {
-		text = htmlToMarkdown(rawBody, finalURL)
-	}
 
-	if d.Reader != nil && (webread.Blocked(status) || (status >= 200 && status < 300 && isHTML && needsJSRender(resp.Header, body, text))) {
+	var text string
+	gotFromReader := false
+	readWithReader := func() (bool, error) {
 		p, rerr := d.Reader.Read(ctx, raw)
 		if errors.Is(rerr, webread.ErrNotPublic) {
+			return false, rerr
+		}
+		if rerr != nil || p == nil {
+			return false, nil
+		}
+		rawBody, status, via = p.HTML, http.StatusOK, p.Via
+		if strings.TrimSpace(p.URL) != "" {
+			finalURL = p.URL
+		}
+		if strings.Contains(rawBody, "<") {
+			text = htmlToMarkdown(rawBody, finalURL)
+		} else {
+			text = strings.TrimSpace(rawBody)
+		}
+		return true, nil
+	}
+
+	if d.Reader != nil && webread.Blocked(status) {
+		var rerr error
+		gotFromReader, rerr = readWithReader()
+		if rerr != nil {
 			return "", rerr
 		}
-		if rerr == nil && p != nil {
-			rawBody, status, via = p.HTML, http.StatusOK, p.Via
-			if strings.TrimSpace(p.URL) != "" {
-				finalURL = p.URL
-			}
-			if strings.Contains(rawBody, "<") {
-				text = htmlToMarkdown(rawBody, finalURL)
-			} else {
-				text = strings.TrimSpace(rawBody)
+	}
+	if !gotFromReader {
+		if isHTML {
+			text = htmlToMarkdown(rawBody, finalURL)
+		} else {
+			text = strings.TrimSpace(rawBody)
+		}
+		if d.Reader != nil && status >= 200 && status < 300 && isHTML && needsJSRender(resp.Header, body, text) {
+			if _, rerr := readWithReader(); rerr != nil {
+				return "", rerr
 			}
 		}
 	}
@@ -202,12 +226,20 @@ func htmlToMarkdown(rawHTML, baseURL string) string {
 	if err != nil {
 		return strings.TrimSpace(rawHTML)
 	}
-	return strings.TrimSpace(wsCollapse.ReplaceAllString(md, "\n\n"))
+	return strings.TrimSpace(md)
+}
+
+// visibleMarkdownRunes counts readable text runes without Markdown link or image destinations.
+func visibleMarkdownRunes(markdown string) int {
+	s := mdLinkDest.ReplaceAllString(markdown, "$1")
+	s = mdAutoLink.ReplaceAllString(s, "")
+	s = mdBareURL.ReplaceAllString(s, "")
+	return len([]rune(strings.TrimSpace(s)))
 }
 
 // needsJSRender reports whether a 2xx HTML response is a thin or JS-rendered shell.
 func needsJSRender(headers http.Header, body []byte, markdown string) bool {
-	n := len([]rune(strings.TrimSpace(markdown)))
+	n := visibleMarkdownRunes(markdown)
 	if n >= fetchMinRunes {
 		return false
 	}
