@@ -53,14 +53,14 @@ require (
 	github.com/stripe/stripe-go/v86 v86.4.2
 	github.com/xuri/excelize/v2 v2.11.1
 	go.uber.org/zap v1.27.0
-	golang.org/x/crypto v0.60.0
+	golang.org/x/crypto v0.61.0
 	golang.org/x/image v0.45.0
-	golang.org/x/mod v0.42.0
-	golang.org/x/net v0.64.0
+	golang.org/x/mod v0.43.0
+	golang.org/x/net v0.65.0
 	golang.org/x/oauth2 v0.36.0
 	golang.org/x/sync v0.25.0
-	golang.org/x/term v0.48.0
-	golang.org/x/text v0.44.0
+	golang.org/x/term v0.49.0
+	golang.org/x/text v0.45.0
 	google.golang.org/api v0.264.0
 	google.golang.org/grpc v1.83.2
 	google.golang.org/grpc/cmd/protoc-gen-go-grpc v1.6.1
@@ -72,7 +72,12 @@ require github.com/aws/aws-sdk-go-v2/service/cloudwatch v1.75.3
 
 require github.com/aws/aws-sdk-go-v2/service/autoscaling v1.82.0
 
-require go.opentelemetry.io/otel/log v1.47.0 // indirect
+require (
+	github.com/JohannesKaufmann/dom v0.3.2 // indirect
+	github.com/JohannesKaufmann/html-to-markdown/v2 v2.5.3 // indirect
+	github.com/projectdiscovery/wappalyzergo v0.3.16 // indirect
+	go.opentelemetry.io/otel/log v1.47.0 // indirect
+)
 
 require (
 	cel.dev/expr v0.25.2 // indirect
@@ -135,7 +140,7 @@ require (
 	github.com/lib/pq v1.10.9 // indirect
 	github.com/mailru/easyjson v0.7.7 // indirect
 	github.com/mattn/go-colorable v0.1.14 // indirect
-	github.com/mattn/go-isatty v0.0.20 // indirect
+	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/minio/highwayhash v1.0.4 // indirect
 	github.com/moby/go-archive v0.3.0 // indirect
 	github.com/moby/patternmatcher v0.6.1 // indirect
@@ -176,7 +181,7 @@ require (
 	go.uber.org/multierr v1.11.0 // indirect
 	golang.org/x/arch v0.19.0 // indirect
 	golang.org/x/exp v0.0.0-20240909161429-701f63a606c0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/time v0.15.0
 	google.golang.org/genproto v0.0.0-20260128011058-8636f8732409 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20260526163538-3dc84a4a5aaa // indirect

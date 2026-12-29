@@ -5,13 +5,18 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
-	"github.com/microcosm-cc/bluemonday"
+	htmltomarkdown "github.com/JohannesKaufmann/html-to-markdown/v2"
+	"github.com/JohannesKaufmann/html-to-markdown/v2/converter"
+	wappalyzer "github.com/projectdiscovery/wappalyzergo"
 
 	"github.com/warmbly/warmbly/internal/app/webhook"
 	"github.com/warmbly/warmbly/internal/models"
@@ -21,16 +26,36 @@ import (
 )
 
 const (
-	fetchMaxBytes   = 2 << 20 // 2 MB cap on a fetched page
-	fetchTimeout    = 10 * time.Second
-	fetchCacheTTL   = 15 * time.Minute
-	fetchCachePrefx = "aitools:fetch:"
+	fetchMaxBytes            = 2 << 20 // 2 MB cap on a fetched page
+	fetchMaxRunes            = 16000
+	fetchMinRunes            = 200
+	fetchEmptyRunes          = 80
+	fetchTimeout             = 10 * time.Second
+	fetchCacheTTL            = 15 * time.Minute
+	fetchCachePrefx          = "aitools:fetch:"
+	wappalyzerCatJSFramework = 12
 )
 
-// fetchTextPolicy strips all tags, leaving text content only.
-var fetchTextPolicy = bluemonday.StrictPolicy()
+var (
+	mdLinkDest = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]*\)`)
+	mdAutoLink = regexp.MustCompile(`<https?://[^>]+>`)
+	mdBareURL  = regexp.MustCompile(`https?://\S+`)
+)
 
-var wsCollapse = regexp.MustCompile(`[ \t]*\n\s*\n\s*`)
+var (
+	wappalyzerOnce   sync.Once
+	wappalyzerClient *wappalyzer.Wappalyze
+)
+
+// getWappalyzer lazily compiles the embedded fingerprint database once per process.
+func getWappalyzer() *wappalyzer.Wappalyze {
+	wappalyzerOnce.Do(func() {
+		if wc, err := wappalyzer.New(); err == nil {
+			wappalyzerClient = wc
+		}
+	})
+	return wappalyzerClient
+}
 
 func (d Deps) registerWebTools(r *Registry) {
 	r.Register(Tool{
@@ -48,7 +73,7 @@ func (d Deps) registerWebTools(r *Registry) {
 
 	r.Register(Tool{
 		Name:        "fetch_url",
-		Description: "Fetch a public web page and return its text content (HTML stripped). Only https public URLs are allowed; private and internal addresses are blocked.",
+		Description: "Fetch a public web page and return its content as Markdown. Only https public URLs are allowed; private and internal addresses are blocked.",
 		InputSchema: objectSchema(map[string]any{
 			"url": strProp("The https URL to fetch."),
 		}, "url"),
@@ -114,7 +139,7 @@ func (d Deps) fetchURL(ctx context.Context, _ Invocation, args json.RawMessage) 
 		return "", err
 	}
 	req.Header.Set("User-Agent", "WarmblyBot/1.0 (+https://warmbly.com)")
-	req.Header.Set("Accept", "text/html,text/plain;q=0.9,*/*;q=0.5")
+	req.Header.Set("Accept", "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5")
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -126,18 +151,56 @@ func (d Deps) fetchURL(ctx context.Context, _ Invocation, args json.RawMessage) 
 		return "", err
 	}
 
-	text, status, via := string(body), resp.StatusCode, ""
+	rawBody, status, via := string(body), resp.StatusCode, ""
+	finalURL := raw
+	if resp.Request != nil && resp.Request.URL != nil {
+		finalURL = resp.Request.URL.String()
+	}
 	isHTML := strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "html")
-	if webread.Blocked(status) && d.Reader != nil {
-		if p, rerr := d.Reader.Read(ctx, raw); rerr == nil {
-			text, status, via, isHTML = p.HTML, http.StatusOK, p.Via, true
+
+	var text string
+	gotFromReader := false
+	readWithReader := func() (bool, error) {
+		p, rerr := d.Reader.Read(ctx, raw)
+		if errors.Is(rerr, webread.ErrNotPublic) {
+			return false, rerr
+		}
+		if rerr != nil || p == nil {
+			return false, nil
+		}
+		rawBody, status, via = p.HTML, http.StatusOK, p.Via
+		if strings.TrimSpace(p.URL) != "" {
+			finalURL = p.URL
+		}
+		if strings.Contains(rawBody, "<") {
+			text = htmlToMarkdown(rawBody, finalURL)
+		} else {
+			text = strings.TrimSpace(rawBody)
+		}
+		return true, nil
+	}
+
+	if d.Reader != nil && webread.Blocked(status) {
+		var rerr error
+		gotFromReader, rerr = readWithReader()
+		if rerr != nil {
+			return "", rerr
 		}
 	}
-	if isHTML {
-		text = htmlToText(text)
+	if !gotFromReader {
+		if isHTML {
+			text = htmlToMarkdown(rawBody, finalURL)
+		} else {
+			text = strings.TrimSpace(rawBody)
+		}
+		if d.Reader != nil && status >= 200 && status < 300 && isHTML && needsJSRender(resp.Header, body, text) {
+			if _, rerr := readWithReader(); rerr != nil {
+				return "", rerr
+			}
+		}
 	}
-	text = strings.TrimSpace(text)
-	text = truncateRunes(text, 12000)
+
+	text = truncateRunes(strings.TrimSpace(text), fetchMaxRunes)
 
 	out := map[string]any{"url": raw, "status": status, "text": text}
 	if via != "" {
@@ -147,18 +210,52 @@ func (d Deps) fetchURL(ctx context.Context, _ Invocation, args json.RawMessage) 
 	if err != nil {
 		return "", err
 	}
-	if d.Cache != nil {
+	if d.Cache != nil && status >= 200 && status < 400 {
 		_ = d.Cache.SetJSON(ctx, cacheKey, result, fetchCacheTTL)
 	}
 	return result, nil
 }
 
-// htmlToText strips tags and collapses whitespace so a page fits in the model
-// context.
-func htmlToText(html string) string {
-	stripped := fetchTextPolicy.Sanitize(html)
-	stripped = wsCollapse.ReplaceAllString(stripped, "\n\n")
-	return strings.TrimSpace(stripped)
+// htmlToMarkdown converts HTML to Markdown while resolving relative links against baseURL.
+func htmlToMarkdown(rawHTML, baseURL string) string {
+	var opts []converter.ConvertOptionFunc
+	if strings.TrimSpace(baseURL) != "" {
+		opts = append(opts, converter.WithDomain(baseURL))
+	}
+	md, err := htmltomarkdown.ConvertString(rawHTML, opts...)
+	if err != nil {
+		return strings.TrimSpace(rawHTML)
+	}
+	return strings.TrimSpace(md)
+}
+
+// visibleMarkdownRunes counts readable text runes without Markdown link or image destinations.
+func visibleMarkdownRunes(markdown string) int {
+	s := mdLinkDest.ReplaceAllString(markdown, "$1")
+	s = mdAutoLink.ReplaceAllString(s, "")
+	s = mdBareURL.ReplaceAllString(s, "")
+	return len([]rune(strings.TrimSpace(s)))
+}
+
+// needsJSRender reports whether a 2xx HTML response is a thin or JS-rendered shell.
+func needsJSRender(headers http.Header, body []byte, markdown string) bool {
+	n := visibleMarkdownRunes(markdown)
+	if n >= fetchMinRunes {
+		return false
+	}
+	if n < fetchEmptyRunes {
+		return true
+	}
+	wc := getWappalyzer()
+	if wc == nil {
+		return false
+	}
+	for _, info := range wc.FingerprintWithCats(headers, body) {
+		if slices.Contains(info.Cats, wappalyzerCatJSFramework) {
+			return true
+		}
+	}
+	return false
 }
 
 func hashURL(u string) string {
