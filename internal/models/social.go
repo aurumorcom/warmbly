@@ -261,6 +261,21 @@ func normalizeYouTubeHandle(raw string) (handle, normalized string, ok bool) {
 		}
 		return "", "", false
 	}
+	if prefix, value, found := strings.Cut(raw, "/"); found {
+		switch strings.ToLower(prefix) {
+		case "channel":
+			if youtubeChannelID.MatchString(value) {
+				// YouTube UC channel IDs are case-sensitive.
+				return "channel/" + value, "channel/" + value, true
+			}
+		case "c", "user":
+			if youtubeLegacy.MatchString(value) {
+				lowerPrefix := strings.ToLower(prefix)
+				return lowerPrefix + "/" + value, lowerPrefix + "/" + strings.ToLower(value), true
+			}
+		}
+		return "", "", false
+	}
 	if youtubeChannelID.MatchString(raw) {
 		return "channel/" + raw, "channel/" + raw, true
 	}
@@ -288,7 +303,7 @@ func normalizeXHandle(raw string) (handle, normalized string, ok bool) {
 		return "@" + name, "@" + strings.ToLower(name), true
 	}
 	name := strings.TrimPrefix(raw, "@")
-	if xHandle.MatchString(name) {
+	if !xReservedPaths[strings.ToLower(name)] && xHandle.MatchString(name) {
 		return "@" + name, "@" + strings.ToLower(name), true
 	}
 	return "", "", false

@@ -194,7 +194,15 @@ function parseUrl(raw: string, hosts: string[]): URL | null {
 }
 
 const looksLikeUrl = (h: string) => /^https?:\/\//i.test(h) || /^[a-z0-9.-]+\.[a-z]{2,}\//i.test(h);
-const pathParts = (u: URL) => u.pathname.split("/").filter(Boolean).map((p) => decodeURIComponent(p));
+const pathParts = (u: URL): string[] => {
+    try {
+        return u.pathname.split("/").filter(Boolean).map((p) => decodeURIComponent(p));
+    } catch {
+        return [];
+    }
+};
+
+const YOUTUBE_RESOLVABLE_HOSTS = new Set(["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"]);
 
 const X_RESERVED_PATHS = new Set([
     "intent", "share", "home", "i", "search", "explore", "notifications",
@@ -272,6 +280,9 @@ function parseHandle(channel: ContactSocialChannel, raw: string | null | undefin
                 }
                 return null;
             }
+            if (/^channel\/UC[A-Za-z0-9_-]{22}$/.test(h)) return { kind: "id", value: h };
+            const legacy = /^(c|user)\/([A-Za-z0-9._-]{1,100})$/i.exec(h);
+            if (legacy) return { kind: "username", value: `${legacy[1].toLowerCase()}/${legacy[2]}` };
             if (/^UC[A-Za-z0-9_-]{22}$/.test(h)) return { kind: "id", value: `channel/${h}` };
             const bare = h.replace(/^@/, "");
             return /^[A-Za-z0-9._-]{3,30}$/.test(bare) ? { kind: "username", value: `@${bare}` } : null;
@@ -285,6 +296,7 @@ function parseHandle(channel: ContactSocialChannel, raw: string | null | undefin
                 return /^[A-Za-z0-9_]{1,15}$/.test(name) ? { kind: "username", value: name } : null;
             }
             const bare = h.replace(/^@/, "");
+            if (X_RESERVED_PATHS.has(bare.toLowerCase())) return null;
             return /^[A-Za-z0-9_]{1,15}$/.test(bare) ? { kind: "username", value: bare } : null;
         }
     }
@@ -295,7 +307,12 @@ export function isResolvableYouTubeUrl(raw: string | null | undefined): boolean 
     const h = (raw ?? "").trim();
     if (!h || !looksLikeUrl(h)) return false;
     if (parseHandle("youtube", h)) return false;
-    return parseUrl(h, ["youtube.com", "youtu.be"]) !== null;
+    try {
+        const u = new URL(/^https?:\/\//i.test(h) ? h : `https://${h}`);
+        return YOUTUBE_RESOLVABLE_HOSTS.has(u.hostname.toLowerCase());
+    } catch {
+        return false;
+    }
 }
 
 /** Why a handle does not fit its channel, or null when it does. Mirrors the server's check so a form can say so first. */

@@ -86,7 +86,7 @@ You must map at least one column to **Email**.
 | First name, Last name, Company, Phone | Standard identity fields |
 | Subscribed | `yes`, `true`, `1`, `subscribed` and their opposites (`no`, `false`, `0`, `unsubscribed`). Applies to new contacts and to existing ones you update; a value the importer cannot read fails only that row |
 | Labels | Label names, separated by commas or semicolons. Names you do not have yet are created, up to 100 new names per import |
-| LinkedIn, Instagram, WhatsApp, Telegram, Facebook, YouTube, X | The contact's handle on that channel, in a form the channel accepts (see [social on contacts](./social.mdx#social-on-contacts)). YouTube and X are profile links only and take no consent column. A handle that does not fit fails only that row |
+| LinkedIn, Instagram, WhatsApp, Telegram, Facebook, YouTube, X | The contact's handle on that channel, in a form the channel accepts (see [social on contacts](./social.mdx#social-on-contacts)). YouTube and X are profile links only and take no consent column. A handle that does not fit is skipped and the rest of the contact is still imported |
 | LinkedIn consent, Instagram consent, and so on | The [consent basis](./social.mdx#consent) for outreach channels: `opt_in`, `existing_conversation`, `imported_with_consent` or, on Facebook, `friend`. WhatsApp, Telegram and Facebook steps only reach contacts that have one |
 | Custom field | Anything else: one of your existing custom fields, or a new one you name |
 

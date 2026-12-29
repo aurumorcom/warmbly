@@ -224,11 +224,12 @@ function IdentityEditor({
     const canResolveYouTube = channel === "youtube" && isResolvableYouTubeUrl(handle);
     const resolve = async () => {
         if (!canResolveYouTube || resolving) return;
+        const requested = handle;
         setResolving(true);
         setError(null);
         try {
-            const res = await resolveContactSocial("youtube", handle.trim());
-            setHandle(res.handle);
+            const res = await resolveContactSocial("youtube", requested.trim());
+            setHandle((current) => (current === requested ? res.handle : current));
         } catch (e) {
             setError(buildError(e as AppError));
         } finally {
