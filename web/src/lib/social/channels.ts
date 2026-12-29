@@ -275,14 +275,14 @@ function parseHandle(channel: ContactSocialChannel, raw: string | null | undefin
                 if (lower === "channel" && parts[1] && /^UC[A-Za-z0-9_-]{22}$/.test(parts[1])) {
                     return { kind: "id", value: `channel/${parts[1]}` };
                 }
-                if ((lower === "c" || lower === "user") && parts[1] && /^[A-Za-z0-9._-]{1,100}$/.test(parts[1])) {
+                if ((lower === "c" || lower === "user") && parts[1] && parts[1] !== "." && parts[1] !== ".." && /^[A-Za-z0-9._-]{1,100}$/.test(parts[1])) {
                     return { kind: "username", value: `${lower}/${parts[1]}` };
                 }
                 return null;
             }
             if (/^channel\/UC[A-Za-z0-9_-]{22}$/.test(h)) return { kind: "id", value: h };
             const legacy = /^(c|user)\/([A-Za-z0-9._-]{1,100})$/i.exec(h);
-            if (legacy) return { kind: "username", value: `${legacy[1].toLowerCase()}/${legacy[2]}` };
+            if (legacy && legacy[2] !== "." && legacy[2] !== "..") return { kind: "username", value: `${legacy[1].toLowerCase()}/${legacy[2]}` };
             if (/^UC[A-Za-z0-9_-]{22}$/.test(h)) return { kind: "id", value: `channel/${h}` };
             const bare = h.replace(/^@/, "");
             return /^[A-Za-z0-9._-]{3,30}$/.test(bare) ? { kind: "username", value: `@${bare}` } : null;

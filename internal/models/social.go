@@ -256,7 +256,7 @@ func normalizeYouTubeHandle(raw string) (handle, normalized string, ok bool) {
 			// YouTube UC channel IDs are case-sensitive.
 			return "channel/" + parts[1], "channel/" + parts[1], true
 		}
-		if (lower == "c" || lower == "user") && len(parts) >= 2 && youtubeLegacy.MatchString(parts[1]) {
+		if (lower == "c" || lower == "user") && len(parts) >= 2 && parts[1] != "." && parts[1] != ".." && youtubeLegacy.MatchString(parts[1]) {
 			return lower + "/" + parts[1], lower + "/" + strings.ToLower(parts[1]), true
 		}
 		return "", "", false
@@ -269,7 +269,7 @@ func normalizeYouTubeHandle(raw string) (handle, normalized string, ok bool) {
 				return "channel/" + value, "channel/" + value, true
 			}
 		case "c", "user":
-			if youtubeLegacy.MatchString(value) {
+			if value != "." && value != ".." && youtubeLegacy.MatchString(value) {
 				lowerPrefix := strings.ToLower(prefix)
 				return lowerPrefix + "/" + value, lowerPrefix + "/" + strings.ToLower(value), true
 			}
