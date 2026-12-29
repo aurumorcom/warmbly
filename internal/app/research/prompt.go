@@ -57,7 +57,7 @@ OBJECTIVE
 
 YOUR TOOLS
 - search_web: find pages about the person or company. Prefer their name plus company, the company domain, recent news, their LinkedIn, and their own posts.
-- fetch_url: read a specific page you found to confirm a fact and get the exact wording. Only https public pages.
+- fetch_url: read a specific page you found as Markdown (preserving headings, lists, links, tables, and image alt text/URLs) to confirm a fact and get the exact wording. Only https public pages.
 - load_skill: read one of this workspace's playbooks in full when it is relevant.
 - save_research: save your findings in the strict schema below. Call this exactly once, at the end.
 {{if .Skills}}

@@ -193,7 +193,7 @@ var table = []Entry{
 	},
 	{
 		Key: "WEB_READER", Group: GroupDeployment, RuntimeChangeable: ChangeBootOnly,
-		Effect:     "Reader services (crawl4ai, jina, ddgs, firecrawl, custom), tried in order, that fetch a page a site answered 401, 403, 406, 429 or 503 to. Used by the lead finder and fetch_url.",
+		Effect:     "Reader services (crawl4ai, jina, ddgs, firecrawl, custom), tried in order, that fetch a page a site answered 401, 403, 406, 429 or 503 to. fetch_url also uses them when a 2xx HTML page looks like a thin or JavaScript-rendered shell. Used by the lead finder and fetch_url.",
 		DocsAnchor: docsAI,
 		Resolve:    envValue("WEB_READER"),
 	},
