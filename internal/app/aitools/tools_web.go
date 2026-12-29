@@ -39,7 +39,6 @@ const (
 var (
 	mdLinkDest = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]*\)`)
 	mdAutoLink = regexp.MustCompile(`<https?://[^>]+>`)
-	mdBareURL  = regexp.MustCompile(`https?://\S+`)
 )
 
 var (
@@ -229,11 +228,12 @@ func htmlToMarkdown(rawHTML, baseURL string) string {
 	return strings.TrimSpace(md)
 }
 
-// visibleMarkdownRunes counts readable text runes without Markdown link or image destinations.
+// visibleMarkdownRunes counts readable text runes without hidden Markdown link or image destinations.
 func visibleMarkdownRunes(markdown string) int {
 	s := mdLinkDest.ReplaceAllString(markdown, "$1")
-	s = mdAutoLink.ReplaceAllString(s, "")
-	s = mdBareURL.ReplaceAllString(s, "")
+	s = mdAutoLink.ReplaceAllStringFunc(s, func(link string) string {
+		return link[1 : len(link)-1]
+	})
 	return len([]rune(strings.TrimSpace(s)))
 }
 
