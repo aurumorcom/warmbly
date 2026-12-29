@@ -1,14 +1,14 @@
-// The five channels' own marks, drawn inline in their brand colours. Size comes from className (default 1em).
+// The social channels' own marks, drawn inline in their brand colours. Size comes from className (default 1em).
 import { useId } from "react";
-import type { SocialChannel } from "@/lib/api/models/app/social/Social";
-import { channelLabel, isChannel } from "@/lib/social/channels";
+import type { ContactSocialChannel } from "@/lib/api/models/app/social/Social";
+import { channelLabel, isContactChannel } from "@/lib/social/channels";
 import { cn } from "@/lib/utils";
 
-export default function ChannelMark({ channel, className, title }: { channel: SocialChannel | string; className?: string; title?: string }) {
+export default function ChannelMark({ channel, className, title }: { channel: ContactSocialChannel | string; className?: string; title?: string }) {
     const gradient = useId();
     const label = title ?? channelLabel(channel);
     const common = { viewBox: "0 0 24 24", className: cn("size-[1em] shrink-0", className), role: "img" as const, "aria-label": label };
-    if (!isChannel(channel)) {
+    if (!isContactChannel(channel)) {
         return (
             <svg {...common}>
                 <circle cx="12" cy="12" r="11" fill="#94a3b8" />
@@ -68,6 +68,23 @@ export default function ChannelMark({ channel, className, title }: { channel: So
                 <svg {...common}>
                     <circle cx="12" cy="12" r="12" fill="#0866FF" />
                     <path fill="#fff" d="M13.4 24v-8.6h2.9l.4-3.4h-3.3V9.9c0-1 .3-1.6 1.7-1.6h1.8v-3a24 24 0 0 0-2.6-.1c-2.6 0-4.3 1.6-4.3 4.4V12H7v3.4h3V24h3.4Z" />
+                </svg>
+            );
+        case "youtube":
+            return (
+                <svg {...common}>
+                    <rect x="0.5" y="3.5" width="23" height="17" rx="4.5" fill="#FF0000" />
+                    <path fill="#fff" d="M9.8 8.6v6.8l5.9-3.4-5.9-3.4Z" />
+                </svg>
+            );
+        case "x":
+            return (
+                <svg {...common}>
+                    <rect width="24" height="24" rx="5" fill="#000000" />
+                    <path
+                        fill="#fff"
+                        d="M17.1 5.5h2.4l-5.2 6 6.1 8.1h-4.8l-3.8-4.9-4.3 4.9H5.1l5.6-6.4-5.9-7.7h4.9l3.4 4.5 4-4.5Zm-.8 12.7h1.3L8.8 6.8H7.4l8.9 11.4Z"
+                    />
                 </svg>
             );
     }

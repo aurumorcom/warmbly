@@ -14,7 +14,7 @@ const COPY: Record<string, string> = {
     social_invalid_request: "Some of the details were not accepted. Check them and try again.",
     social_acknowledgement_required: "Tick the box that you accept the risk of automating this account, then continue.",
     social_accept_required: "Connecting this account is charged. Accept the charge to continue.",
-    invalid_social_handle: "That handle does not fit the channel. LinkedIn takes a profile address or id, Instagram a username, WhatsApp a phone number with +country code, Telegram an @username or numeric id, Facebook a numeric id or a profile address with it.",
+    invalid_social_handle: "That handle does not fit the channel. LinkedIn takes a profile address or id, Instagram a username, WhatsApp a phone number with +country code, Telegram an @username or numeric id, Facebook a numeric id or a profile address with it, YouTube an @handle or channel URL, and X an @username or profile link.",
     consent_required: "This channel needs a consent basis for the contact before anything is sent.",
     capability_unavailable: "The account cannot do that on this channel.",
     licence_required: "This search needs a LinkedIn licence the account does not have.",

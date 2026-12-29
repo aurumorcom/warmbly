@@ -156,8 +156,10 @@ A contact carries a handle per channel, shown and edited on their **Social** tab
 | WhatsApp | A phone number in international format, with `+` and the country code |
 | Telegram | An `@username`, `t.me` link or numeric id. Phone numbers are not accepted |
 | Facebook | A numeric id, or a `profile.php?id=` or `/people/…/<id>` profile address. Vanity names are not accepted |
+| YouTube | A `@handle`, channel URL (`youtube.com/@handle`, `/channel/UC...`, `/c/...`, `/user/...`) or `UC` channel ID. In the dashboard, `youtu.be`, `/watch` and `/shorts` links offer **Resolve channel** (via public YouTube oEmbed) before saving. Profile link only, no consent basis or outreach steps |
+| X | A `@username` or an `x.com` / `twitter.com` profile link (status URLs also extract the handle). Profile link only, no consent basis or outreach steps |
 
-Set handles through the API with the contact's `social` map, or map CSV columns to **LinkedIn**, **Instagram**, **WhatsApp**, **Telegram** or **Facebook** and to each channel's **consent** in a [contact import](./contacts-crm.mdx#importing).
+Set handles through the API with the contact's `social` map, or map CSV columns to **LinkedIn**, **Instagram**, **WhatsApp**, **Telegram**, **Facebook**, **YouTube** or **X** (and to the first five channels' **consent**) in a [contact import](./contacts-crm.mdx#importing).
 
 ## Social steps in campaigns
 

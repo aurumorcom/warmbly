@@ -1,9 +1,15 @@
 // Labels for social channels, actions and consent bases. What each channel can do (its actions, sign-in methods,
 // limits, consent bases, reactions) comes from GET /social/channels; nothing here decides it.
-import type { ChannelSpec, ConsentBasis, SocialActionType, SocialChannel } from "@/lib/api/models/app/social/Social";
+import type { ChannelSpec, ConsentBasis, ContactSocialChannel, ProfileOnlyChannel, SocialActionType, SocialChannel } from "@/lib/api/models/app/social/Social";
 
-/** Display order. */
+/** Display order for GraphKit outreach channels. */
 export const CHANNELS: SocialChannel[] = ["linkedin", "instagram", "whatsapp", "telegram", "facebook"];
+
+/** Contact profile channels with no outreach actions or consent basis. */
+export const PROFILE_ONLY_CHANNELS: ProfileOnlyChannel[] = ["youtube", "x"];
+
+/** Display order for all contact social profiles. */
+export const CONTACT_CHANNELS: ContactSocialChannel[] = [...CHANNELS, ...PROFILE_ONLY_CHANNELS];
 
 export const CHANNEL_LABEL: Record<SocialChannel, string> = {
     linkedin: "LinkedIn",
@@ -13,11 +19,21 @@ export const CHANNEL_LABEL: Record<SocialChannel, string> = {
     facebook: "Facebook",
 };
 
+export const CONTACT_CHANNEL_LABEL: Record<ContactSocialChannel, string> = {
+    ...CHANNEL_LABEL,
+    youtube: "YouTube",
+    x: "X",
+};
+
 export const isChannel = (v: unknown): v is SocialChannel => typeof v === "string" && (CHANNELS as string[]).includes(v);
+
+export const isProfileOnlyChannel = (v: unknown): v is ProfileOnlyChannel => typeof v === "string" && (PROFILE_ONLY_CHANNELS as string[]).includes(v);
+
+export const isContactChannel = (v: unknown): v is ContactSocialChannel => typeof v === "string" && (CONTACT_CHANNELS as string[]).includes(v);
 
 export function channelLabel(c: string | null | undefined, catalog?: ChannelSpec[]): string {
     if (!c) return "";
-    return catalog?.find((s) => s.channel === c)?.label ?? (isChannel(c) ? CHANNEL_LABEL[c] : c);
+    return catalog?.find((s) => s.channel === c)?.label ?? (isContactChannel(c) ? CONTACT_CHANNEL_LABEL[c] : c);
 }
 
 /** "LinkedIn, Instagram and Facebook" */
@@ -146,21 +162,25 @@ export const AUTH_METHOD_LABEL: Record<string, string> = {
 };
 
 /** What a contact's handle looks like on each channel, for placeholders. */
-export const HANDLE_PLACEHOLDER: Record<SocialChannel, string> = {
+export const HANDLE_PLACEHOLDER: Record<ContactSocialChannel, string> = {
     linkedin: "linkedin.com/in/jane-doe",
     instagram: "@janedoe",
     whatsapp: "+447700900123",
     telegram: "@janedoe",
     facebook: "facebook.com/profile.php?id=100012345678901",
+    youtube: "youtube.com/@channel",
+    x: "@username",
 };
 
 /** The forms each channel accepts, in a sentence for hints and refusals. */
-export const HANDLE_HINT: Record<SocialChannel, string> = {
+export const HANDLE_HINT: Record<ContactSocialChannel, string> = {
     linkedin: "A LinkedIn profile address or its public id.",
     instagram: "An Instagram username, profile address or numeric id.",
     whatsapp: "A phone number in international format, starting with + and the country code.",
     telegram: "A Telegram @username, t.me link or numeric id. Phone numbers are not accepted.",
     facebook: "A Facebook numeric id, or a profile address with it (profile.php?id= or /people/…/id). Vanity names are not accepted.",
+    youtube: "A YouTube @handle, channel URL, or UC channel ID.",
+    x: "An X @username or an x.com / twitter.com profile link.",
 };
 
 function parseUrl(raw: string, hosts: string[]): URL | null {
@@ -174,10 +194,23 @@ function parseUrl(raw: string, hosts: string[]): URL | null {
 }
 
 const looksLikeUrl = (h: string) => /^https?:\/\//i.test(h) || /^[a-z0-9.-]+\.[a-z]{2,}\//i.test(h);
-const pathParts = (u: URL) => u.pathname.split("/").filter(Boolean).map((p) => decodeURIComponent(p));
+const pathParts = (u: URL): string[] => {
+    try {
+        return u.pathname.split("/").filter(Boolean).map((p) => decodeURIComponent(p));
+    } catch {
+        return [];
+    }
+};
+
+const YOUTUBE_RESOLVABLE_HOSTS = new Set(["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"]);
+
+const X_RESERVED_PATHS = new Set([
+    "intent", "share", "home", "i", "search", "explore", "notifications",
+    "messages", "settings", "compose", "hashtag", "tos", "privacy", "login", "signup",
+]);
 
 /** The canonical parts of a handle, or null when it does not fit the channel. */
-function parseHandle(channel: SocialChannel, raw: string | null | undefined): { kind: "id" | "username" | "phone"; value: string } | null {
+function parseHandle(channel: ContactSocialChannel, raw: string | null | undefined): { kind: "id" | "username" | "phone"; value: string } | null {
     const h = (raw ?? "").trim();
     if (!h) return null;
     switch (channel) {
@@ -228,17 +261,68 @@ function parseHandle(channel: SocialChannel, raw: string | null | undefined): { 
             const last = parts[parts.length - 1] ?? "";
             return parts[0] === "people" && parts.length >= 3 && /^\d{5,20}$/.test(last) ? { kind: "id", value: last } : null;
         }
+        case "youtube": {
+            if (looksLikeUrl(h)) {
+                const u = parseUrl(h, ["youtube.com"]);
+                const parts = u ? pathParts(u) : [];
+                if (parts.length === 0) return null;
+                const first = parts[0];
+                if (first.startsWith("@")) {
+                    const name = first.slice(1);
+                    return /^[A-Za-z0-9._-]{3,30}$/.test(name) ? { kind: "username", value: `@${name}` } : null;
+                }
+                const lower = first.toLowerCase();
+                if (lower === "channel" && parts[1] && /^UC[A-Za-z0-9_-]{22}$/.test(parts[1])) {
+                    return { kind: "id", value: `channel/${parts[1]}` };
+                }
+                if ((lower === "c" || lower === "user") && parts[1] && parts[1] !== "." && parts[1] !== ".." && /^[A-Za-z0-9._-]{1,100}$/.test(parts[1])) {
+                    return { kind: "username", value: `${lower}/${parts[1]}` };
+                }
+                return null;
+            }
+            if (/^channel\/UC[A-Za-z0-9_-]{22}$/.test(h)) return { kind: "id", value: h };
+            const legacy = /^(c|user)\/([A-Za-z0-9._-]{1,100})$/i.exec(h);
+            if (legacy && legacy[2] !== "." && legacy[2] !== "..") return { kind: "username", value: `${legacy[1].toLowerCase()}/${legacy[2]}` };
+            if (/^UC[A-Za-z0-9_-]{22}$/.test(h)) return { kind: "id", value: `channel/${h}` };
+            const bare = h.replace(/^@/, "");
+            return /^[A-Za-z0-9._-]{3,30}$/.test(bare) ? { kind: "username", value: `@${bare}` } : null;
+        }
+        case "x": {
+            if (looksLikeUrl(h)) {
+                const u = parseUrl(h, ["x.com", "twitter.com"]);
+                const parts = u ? pathParts(u) : [];
+                const name = parts[0] ?? "";
+                if (!name || X_RESERVED_PATHS.has(name.toLowerCase())) return null;
+                return /^[A-Za-z0-9_]{1,15}$/.test(name) ? { kind: "username", value: name } : null;
+            }
+            const bare = h.replace(/^@/, "");
+            if (X_RESERVED_PATHS.has(bare.toLowerCase())) return null;
+            return /^[A-Za-z0-9_]{1,15}$/.test(bare) ? { kind: "username", value: bare } : null;
+        }
+    }
+}
+
+/** True when raw is a YouTube URL that local parsing cannot resolve (e.g. youtu.be, /watch, /shorts). */
+export function isResolvableYouTubeUrl(raw: string | null | undefined): boolean {
+    const h = (raw ?? "").trim();
+    if (!h || !looksLikeUrl(h)) return false;
+    if (parseHandle("youtube", h)) return false;
+    try {
+        const u = new URL(/^https?:\/\//i.test(h) ? h : `https://${h}`);
+        return YOUTUBE_RESOLVABLE_HOSTS.has(u.hostname.toLowerCase());
+    } catch {
+        return false;
     }
 }
 
 /** Why a handle does not fit its channel, or null when it does. Mirrors the server's check so a form can say so first. */
-export function handleProblem(channel: SocialChannel, raw: string | null | undefined): string | null {
+export function handleProblem(channel: ContactSocialChannel, raw: string | null | undefined): string | null {
     if (!(raw ?? "").trim()) return null;
-    return parseHandle(channel, raw) ? null : `That does not look like a ${CHANNEL_LABEL[channel]} handle. ${HANDLE_HINT[channel]}`;
+    return parseHandle(channel, raw) ? null : `That does not look like a ${CONTACT_CHANNEL_LABEL[channel]} handle. ${HANDLE_HINT[channel]}`;
 }
 
 /** A link to a contact's profile from their handle, or null when the handle does not name one. */
-export function profileUrl(channel: SocialChannel, handle: string | null | undefined): string | null {
+export function profileUrl(channel: ContactSocialChannel, handle: string | null | undefined): string | null {
     const p = parseHandle(channel, handle);
     if (!p) return null;
     switch (channel) {
@@ -252,5 +336,9 @@ export function profileUrl(channel: SocialChannel, handle: string | null | undef
             return p.kind === "username" ? `https://t.me/${p.value}` : null;
         case "facebook":
             return `https://www.facebook.com/profile.php?id=${p.value}`;
+        case "youtube":
+            return `https://www.youtube.com/${p.value}`;
+        case "x":
+            return `https://x.com/${p.value}`;
     }
 }

@@ -3,12 +3,13 @@ package contact
 import (
 	"context"
 	"fmt"
-	"github.com/rs/zerolog/log"
 	"io"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/rs/zerolog/log"
 
 	"github.com/google/uuid"
 	"github.com/warmbly/warmbly/internal/app/importmap"
@@ -1253,6 +1254,10 @@ func guessTarget(idx int, header string) models.ContactImportColumnMapping {
 		return models.ContactImportColumnMapping{Index: idx, Target: "social.telegram"}
 	case "facebook", "facebookurl", "facebookprofile", "facebookprofileurl":
 		return models.ContactImportColumnMapping{Index: idx, Target: "social.facebook"}
+	case "youtube", "youtubeurl", "youtubechannel", "youtubechannelurl", "youtubehandle", "youtubeprofile", "yt", "yturl":
+		return models.ContactImportColumnMapping{Index: idx, Target: "social.youtube"}
+	case "x", "xurl", "xhandle", "xprofile", "twitter", "twitterurl", "twitterhandle", "twitterprofile", "twitterusername":
+		return models.ContactImportColumnMapping{Index: idx, Target: "social.x"}
 	}
 	return models.ContactImportColumnMapping{Index: idx, Target: models.ContactImportTargetIgnore}
 }

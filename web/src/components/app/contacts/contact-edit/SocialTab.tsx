@@ -28,12 +28,13 @@ import { SocialProfileLink } from "@/components/app/social/SocialLinks";
 import { Avatar } from "@/components/app/social/parts";
 import { useConfirm } from "@/hooks/context/confirm";
 import { usePermission } from "@/hooks/usePermission";
+import resolveContactSocial from "@/lib/api/client/app/contacts/resolveContactSocial";
 import type { AppError } from "@/lib/api/client/normalizeError";
 import useUpdateContact from "@/lib/api/hooks/app/contacts/useUpdateContact";
 import { useSocialChannels, useSocialContactActivity } from "@/lib/api/hooks/app/social/useSocial";
 import type Contact from "@/lib/api/models/app/contacts/Contact";
-import type { ChannelSpec, SocialChannel, SocialContactAction } from "@/lib/api/models/app/social/Social";
-import { CHANNELS, CONSENT_LABEL, HANDLE_HINT, HANDLE_PLACEHOLDER, channelLabel, consentLabel, handleProblem, orderedCatalog } from "@/lib/social/channels";
+import type { ChannelSpec, ContactSocialChannel, SocialContactAction } from "@/lib/api/models/app/social/Social";
+import { CHANNELS, CONSENT_LABEL, HANDLE_HINT, HANDLE_PLACEHOLDER, PROFILE_ONLY_CHANNELS, channelLabel, consentLabel, handleProblem, isProfileOnlyChannel, isResolvableYouTubeUrl, orderedCatalog, profileUrl } from "@/lib/social/channels";
 import { socialErrorCode, socialErrorMessage, socialOutcomeLabel } from "@/lib/social/errors";
 import buildError from "@/lib/helper/buildError";
 import { cn } from "@/lib/utils";
@@ -56,16 +57,17 @@ function Identities({ contact }: { contact: Contact }) {
     const canEdit = usePermission("MANAGE_CONTACTS");
     const update = useUpdateContact(contact.id);
     const confirm = useConfirm();
-    const [editing, setEditing] = React.useState<SocialChannel | null>(null);
+    const [editing, setEditing] = React.useState<ContactSocialChannel | null>(null);
     const social = contact.social ?? {};
     const specs = orderedCatalog(catalog.data);
-    const channels: SocialChannel[] = specs.length ? specs.map((c) => c.channel) : CHANNELS;
+    const channels: ContactSocialChannel[] = [...(specs.length ? specs.map((c) => c.channel) : CHANNELS), ...PROFILE_ONLY_CHANNELS];
     const present = channels.filter((c) => social[c]?.handle);
     const missing = channels.filter((c) => !social[c]?.handle);
 
-    const save = async (channel: SocialChannel, handle: string, basis: string): Promise<string | null> => {
+    const save = async (channel: ContactSocialChannel, handle: string, basis: string): Promise<string | null> => {
         try {
-            await update.mutateAsync({ social: { [channel]: { handle: handle.trim(), consent_basis: basis || null } } });
+            const consentBasis = isProfileOnlyChannel(channel) ? null : basis || null;
+            await update.mutateAsync({ social: { [channel]: { handle: handle.trim(), consent_basis: consentBasis } } });
             setEditing(null);
             return null;
         } catch (e) {
@@ -73,9 +75,11 @@ function Identities({ contact }: { contact: Contact }) {
             return code === "invalid_social_handle" || code === "consent_required" ? socialErrorMessage(e) : buildError(e as AppError);
         }
     };
-    const remove = (channel: SocialChannel) =>
+    const remove = (channel: ContactSocialChannel) =>
         confirm.show(
-            `Remove this contact's ${channelLabel(channel, catalog.data)} handle? Campaign steps on ${channelLabel(channel, catalog.data)} pass them over until one is added again.`,
+            isProfileOnlyChannel(channel)
+                ? `Remove this contact's ${channelLabel(channel, catalog.data)} profile link?`
+                : `Remove this contact's ${channelLabel(channel, catalog.data)} handle? Campaign steps on ${channelLabel(channel, catalog.data)} pass them over until one is added again.`,
             async () => {
                 try {
                     await update.mutateAsync({ social: { [channel]: null } });
@@ -107,7 +111,18 @@ function Identities({ contact }: { contact: Contact }) {
                             <ChannelMark channel={c} className="size-4" />
                             <div className="min-w-0 flex-1">
                                 <div className="flex min-w-0 items-center gap-1.5">
-                                    <span className="truncate text-[12.5px] text-slate-900">{social[c]?.handle}</span>
+                                    {profileUrl(c, social[c]?.handle) ? (
+                                        <a
+                                            href={profileUrl(c, social[c]?.handle) ?? undefined}
+                                            target="_blank"
+                                            rel="noopener noreferrer nofollow"
+                                            className="truncate text-[12.5px] text-slate-900 hover:text-sky-700 hover:underline"
+                                        >
+                                            {social[c]?.handle}
+                                        </a>
+                                    ) : (
+                                        <span className="truncate text-[12.5px] text-slate-900">{social[c]?.handle}</span>
+                                    )}
                                     <SocialProfileLink channel={c} handle={social[c]?.handle} label={contact.first_name || contact.email} className="shrink-0" />
                                 </div>
                                 <ConsentLine spec={specs.find((s) => s.channel === c)} basis={social[c]?.consent_basis} recordedAt={social[c]?.consent_recorded_at} />
@@ -189,7 +204,7 @@ function IdentityEditor({
     onCancel,
     onSave,
 }: {
-    channel: SocialChannel;
+    channel: ContactSocialChannel;
     spec: ChannelSpec | undefined;
     initialHandle: string;
     initialBasis: string;
@@ -200,13 +215,29 @@ function IdentityEditor({
     const [basis, setBasis] = React.useState(initialBasis);
     const [error, setError] = React.useState<string | null>(null);
     const [saving, setSaving] = React.useState(false);
-    const bases = spec?.consent_bases?.length ? spec.consent_bases : spec?.consent_required ? Object.keys(CONSENT_LABEL) : [];
+    const [resolving, setResolving] = React.useState(false);
+    const bases = isProfileOnlyChannel(channel) ? [] : spec?.consent_bases?.length ? spec.consent_bases : spec?.consent_required ? Object.keys(CONSENT_LABEL) : [];
     const options = [
         { value: NO_BASIS, label: spec?.consent_required ? "No consent recorded" : "None" },
         ...bases.map((b) => ({ value: b, label: consentLabel(b) })),
     ];
+    const canResolveYouTube = channel === "youtube" && isResolvableYouTubeUrl(handle);
+    const resolve = async () => {
+        if (!canResolveYouTube || resolving) return;
+        const requested = handle;
+        setResolving(true);
+        setError(null);
+        try {
+            const res = await resolveContactSocial("youtube", requested.trim());
+            setHandle((current) => (current === requested ? res.handle : current));
+        } catch (e) {
+            setError(buildError(e as AppError));
+        } finally {
+            setResolving(false);
+        }
+    };
     const submit = async () => {
-        if (!handle.trim() || saving) return;
+        if (!handle.trim() || saving || resolving) return;
         const problem = handleProblem(channel, handle);
         if (problem) return void setError(problem);
         setSaving(true);
@@ -237,6 +268,19 @@ function IdentityEditor({
                 />
             </div>
             {!error && <p className="pl-6 text-[11px] text-slate-500">{HANDLE_HINT[channel]}</p>}
+            {canResolveYouTube && (
+                <div className="pl-6">
+                    <button
+                        type="button"
+                        onClick={() => void resolve()}
+                        disabled={resolving}
+                        className="h-7 rounded-md border border-sky-200 bg-sky-50 px-2.5 text-[11.5px] font-medium text-sky-700 hover:bg-sky-100 disabled:opacity-60 inline-flex items-center gap-1.5"
+                    >
+                        {resolving && <Loader2Icon className="size-3 animate-spin" />}
+                        Resolve channel
+                    </button>
+                </div>
+            )}
             {bases.length > 0 && (
                 <div className="flex items-center gap-2 pl-6">
                     <span className="shrink-0 text-[11.5px] text-slate-500">Consent</span>
@@ -255,7 +299,7 @@ function IdentityEditor({
                 </button>
                 <button
                     type="submit"
-                    disabled={!handle.trim() || saving}
+                    disabled={!handle.trim() || saving || resolving}
                     className="h-7 rounded-md bg-sky-600 px-2.5 text-[12px] font-medium text-white hover:bg-sky-700 disabled:bg-slate-200 disabled:text-slate-400 inline-flex items-center gap-1.5"
                 >
                     {saving && <Loader2Icon className="size-3 animate-spin" />}

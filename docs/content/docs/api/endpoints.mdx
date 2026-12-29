@@ -563,6 +563,7 @@ The `cc` calls under the same path set the contacts copied on every email to one
 |--------|------|----------------|
 | POST | `/contacts/search` | `READ_CONTACTS` (plus `AI_RESEARCH` with `research`) |
 | GET | `/contacts/custom-fields` | `READ_CONTACTS` |
+| POST | `/contacts/social/resolve` | `WRITE_CONTACTS` |
 | GET | `/contacts/lookup` | `READ_CONTACTS` (plus `READ_UNIBOX` with `thread_id`) |
 | POST | `/contacts` | `WRITE_CONTACTS` |
 | DELETE | `/contacts` | `BULK_CONTACTS` (plus `AI_RESEARCH` with `all: true` and non-null `filters.research`) |

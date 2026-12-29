@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/warmbly/warmbly/internal/api/middleware"
+	"github.com/warmbly/warmbly/internal/app/social"
 	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
@@ -146,6 +147,33 @@ func (h *Handler) ListContactCustomFields(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"data": keys, "filter_types": models.OfferedFilterTypes})
+}
+
+// ResolveContactSocial is POST /v1/contacts/social/resolve: resolves an ambiguous YouTube link
+// (youtu.be, /watch, /shorts) via public oEmbed to a canonical channel handle and URL.
+func (h *Handler) ResolveContactSocial(c *gin.Context) {
+	if middleware.GetOrganizationID(c) == nil {
+		errx.Handle(c, errx.New(errx.BadRequest, "no organization selected"))
+		return
+	}
+	var req struct {
+		Channel string `json:"channel"`
+		Raw     string `json:"raw"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		errx.Handle(c, errx.InvalidBody(err))
+		return
+	}
+	if req.Channel != models.SocialYouTube {
+		errx.JSON(c, errx.NewWithIdentifier(errx.BadRequest, "invalid_social_handle", "Only YouTube links can be resolved."))
+		return
+	}
+	handle, profileURL, err := social.ResolveYouTubeProfile(c.Request.Context(), req.Raw)
+	if err != nil {
+		errx.JSON(c, errx.NewWithIdentifier(errx.BadRequest, "invalid_social_handle", err.Error()+"."))
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"handle": handle, "url": profileURL})
 }
 
 func (h *Handler) UpdateContactBulk(c *gin.Context) {

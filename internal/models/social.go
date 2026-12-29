@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -19,8 +20,20 @@ const (
 	SocialFacebook  = "facebook"
 )
 
+// Profile-only contact channels: stored and linked on contacts, never GraphKit outreach channels.
+const (
+	SocialYouTube = "youtube"
+	SocialX       = "x"
+)
+
 // SocialChannels lists every channel in the order the dashboard shows them.
 var SocialChannels = []string{SocialLinkedIn, SocialInstagram, SocialWhatsApp, SocialTelegram, SocialFacebook}
+
+// SocialProfileOnlyChannels lists contact profile channels with no outreach actions or consent basis.
+var SocialProfileOnlyChannels = []string{SocialYouTube, SocialX}
+
+// ContactSocialChannels lists every channel a contact social identity may carry.
+var ContactSocialChannels = []string{SocialLinkedIn, SocialInstagram, SocialWhatsApp, SocialTelegram, SocialFacebook, SocialYouTube, SocialX}
 
 // Consent bases outreach on a consent channel may rest on.
 const (
@@ -98,12 +111,33 @@ func IsSocialChannel(ch string) bool {
 	return ok
 }
 
+// IsProfileOnlyChannel reports whether a channel is stored only as a contact profile link.
+func IsProfileOnlyChannel(ch string) bool {
+	return ch == SocialYouTube || ch == SocialX
+}
+
+// IsContactSocialChannel reports whether a channel may be stored on a contact.
+func IsContactSocialChannel(ch string) bool {
+	return IsSocialChannel(ch) || IsProfileOnlyChannel(ch)
+}
+
 // SocialChannelLabel is a channel's display name.
 func SocialChannelLabel(ch string) string {
 	if s, ok := SocialChannelSpecs[ch]; ok {
 		return s.Label
 	}
 	return "social"
+}
+
+// ContactSocialLabel is the display name for any contact social channel, including profile-only ones.
+func ContactSocialLabel(ch string) string {
+	switch ch {
+	case SocialYouTube:
+		return "YouTube"
+	case SocialX:
+		return "X"
+	}
+	return SocialChannelLabel(ch)
 }
 
 // SocialActionOn reports whether a channel offers an action.
@@ -155,7 +189,143 @@ var (
 	facebookPeople   = regexp.MustCompile(`(?i)(?:^|[/.])(?:facebook|fb)\.com/people/[^/?#]+/(\d{1,20})/?(?:[?#].*)?$`)
 	phoneNoise       = regexp.MustCompile(`[\s().\-/]`)
 	e164             = regexp.MustCompile(`^\+[1-9]\d{6,14}$`)
+	youtubeHandle    = regexp.MustCompile(`^[A-Za-z0-9._-]{3,30}$`)
+	youtubeChannelID = regexp.MustCompile(`^UC[A-Za-z0-9_-]{22}$`)
+	youtubeLegacy    = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
+	xHandle          = regexp.MustCompile(`^[A-Za-z0-9_]{1,15}$`)
+	looksLikeURLRe   = regexp.MustCompile(`(?i)^https?://|^[a-z0-9.-]+\.[a-z]{2,}/`)
 )
+
+var xReservedPaths = map[string]bool{
+	"intent": true, "share": true, "home": true, "i": true, "search": true,
+	"explore": true, "notifications": true, "messages": true, "settings": true,
+	"compose": true, "hashtag": true, "tos": true, "privacy": true, "login": true, "signup": true,
+}
+
+func parseSocialURL(raw string, hosts ...string) *url.URL {
+	if !strings.Contains(raw, "://") {
+		raw = "https://" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil
+	}
+	host := strings.ToLower(u.Hostname())
+	for _, h := range hosts {
+		if host == h || strings.HasSuffix(host, "."+h) {
+			return u
+		}
+	}
+	return nil
+}
+
+func urlPathParts(u *url.URL) []string {
+	var parts []string
+	for _, p := range strings.Split(u.Path, "/") {
+		if p == "" {
+			continue
+		}
+		if dec, err := url.PathUnescape(p); err == nil {
+			p = dec
+		}
+		parts = append(parts, p)
+	}
+	return parts
+}
+
+func normalizeYouTubeHandle(raw string) (handle, normalized string, ok bool) {
+	if looksLikeURLRe.MatchString(raw) {
+		u := parseSocialURL(raw, "youtube.com")
+		if u == nil {
+			return "", "", false
+		}
+		parts := urlPathParts(u)
+		if len(parts) == 0 {
+			return "", "", false
+		}
+		first := parts[0]
+		if strings.HasPrefix(first, "@") {
+			name := first[1:]
+			if youtubeHandle.MatchString(name) {
+				return "@" + name, "@" + strings.ToLower(name), true
+			}
+			return "", "", false
+		}
+		lower := strings.ToLower(first)
+		if lower == "channel" && len(parts) >= 2 && youtubeChannelID.MatchString(parts[1]) {
+			// YouTube UC channel IDs are case-sensitive.
+			return "channel/" + parts[1], "channel/" + parts[1], true
+		}
+		if (lower == "c" || lower == "user") && len(parts) >= 2 && parts[1] != "." && parts[1] != ".." && youtubeLegacy.MatchString(parts[1]) {
+			return lower + "/" + parts[1], lower + "/" + strings.ToLower(parts[1]), true
+		}
+		return "", "", false
+	}
+	if prefix, value, found := strings.Cut(raw, "/"); found {
+		switch strings.ToLower(prefix) {
+		case "channel":
+			if youtubeChannelID.MatchString(value) {
+				// YouTube UC channel IDs are case-sensitive.
+				return "channel/" + value, "channel/" + value, true
+			}
+		case "c", "user":
+			if value != "." && value != ".." && youtubeLegacy.MatchString(value) {
+				lowerPrefix := strings.ToLower(prefix)
+				return lowerPrefix + "/" + value, lowerPrefix + "/" + strings.ToLower(value), true
+			}
+		}
+		return "", "", false
+	}
+	if youtubeChannelID.MatchString(raw) {
+		return "channel/" + raw, "channel/" + raw, true
+	}
+	name := strings.TrimPrefix(raw, "@")
+	if youtubeHandle.MatchString(name) {
+		return "@" + name, "@" + strings.ToLower(name), true
+	}
+	return "", "", false
+}
+
+func normalizeXHandle(raw string) (handle, normalized string, ok bool) {
+	if looksLikeURLRe.MatchString(raw) {
+		u := parseSocialURL(raw, "x.com", "twitter.com")
+		if u == nil {
+			return "", "", false
+		}
+		parts := urlPathParts(u)
+		if len(parts) == 0 {
+			return "", "", false
+		}
+		name := parts[0]
+		if xReservedPaths[strings.ToLower(name)] || !xHandle.MatchString(name) {
+			return "", "", false
+		}
+		return "@" + name, "@" + strings.ToLower(name), true
+	}
+	name := strings.TrimPrefix(raw, "@")
+	if !xReservedPaths[strings.ToLower(name)] && xHandle.MatchString(name) {
+		return "@" + name, "@" + strings.ToLower(name), true
+	}
+	return "", "", false
+}
+
+// YouTubeProfileURL is the canonical YouTube channel URL for a normalized handle.
+func YouTubeProfileURL(handle string) string {
+	handle = strings.TrimSpace(handle)
+	if strings.HasPrefix(handle, "@") || strings.HasPrefix(handle, "channel/") || strings.HasPrefix(handle, "c/") || strings.HasPrefix(handle, "user/") {
+		return "https://www.youtube.com/" + handle
+	}
+	return ""
+}
+
+// XProfileURL is the canonical X profile URL for a normalized handle.
+func XProfileURL(handle string) string {
+	name := strings.TrimPrefix(strings.TrimSpace(handle), "@")
+	if name == "" {
+		return ""
+	}
+	return "https://x.com/" + name
+}
 
 // LinkedInPublicID is the lowercase profile slug a LinkedIn URL or bare public id names, "" when it names none.
 func LinkedInPublicID(raw string) string {
@@ -231,6 +401,10 @@ func NormalizeSocialHandle(channel, raw string) (handle, normalized string, ok b
 				return m[1], m[1], true
 			}
 		}
+	case SocialYouTube:
+		return normalizeYouTubeHandle(raw)
+	case SocialX:
+		return normalizeXHandle(raw)
 	}
 	return "", "", false
 }
@@ -537,7 +711,7 @@ const ContactLinkedInField = "linkedin_url"
 
 // NormalizeSocialPatch checks a patch and splits it into the identities it sets and the channels it clears.
 func NormalizeSocialPatch(p ContactSocialPatch) (set []SocialIdentityRow, clear []string, err error) {
-	for _, ch := range SocialChannels {
+	for _, ch := range ContactSocialChannels {
 		id, ok := p[ch]
 		if !ok {
 			continue
@@ -548,12 +722,15 @@ func NormalizeSocialPatch(p ContactSocialPatch) (set []SocialIdentityRow, clear 
 		}
 		handle, norm, ok := NormalizeSocialHandle(ch, id.Handle)
 		if !ok {
-			return nil, nil, fmt.Errorf("social.%s.handle is not a %s handle", ch, SocialChannelLabel(ch))
+			return nil, nil, fmt.Errorf("social.%s.handle is not a %s handle", ch, ContactSocialLabel(ch))
 		}
 		row := SocialIdentityRow{Channel: ch, Handle: handle, Normalized: norm}
 		if id.ConsentBasis != nil && *id.ConsentBasis != "" {
+			if IsProfileOnlyChannel(ch) {
+				return nil, nil, fmt.Errorf("social.%s does not accept a consent_basis", ch)
+			}
 			if !ConsentBasisFor(ch, *id.ConsentBasis) {
-				return nil, nil, fmt.Errorf("social.%s.consent_basis is not a consent basis %s accepts", ch, SocialChannelLabel(ch))
+				return nil, nil, fmt.Errorf("social.%s.consent_basis is not a consent basis %s accepts", ch, ContactSocialLabel(ch))
 			}
 			b := *id.ConsentBasis
 			row.ConsentBasis = &b
@@ -561,7 +738,7 @@ func NormalizeSocialPatch(p ContactSocialPatch) (set []SocialIdentityRow, clear 
 		set = append(set, row)
 	}
 	for ch := range p {
-		if !IsSocialChannel(ch) {
+		if !IsContactSocialChannel(ch) {
 			return nil, nil, fmt.Errorf("social.%s is not a channel", ch)
 		}
 	}

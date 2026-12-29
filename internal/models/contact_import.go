@@ -347,7 +347,7 @@ func SocialImportTarget(t string) (channel string, consent, ok bool) {
 	if ch, isConsent := strings.CutSuffix(rest, ".consent"); isConsent {
 		return ch, true, IsSocialChannel(ch)
 	}
-	return rest, false, IsSocialChannel(rest)
+	return rest, false, IsContactSocialChannel(rest)
 }
 
 // ImportConsentBasis reads a consent cell ("opt-in", "Opt in", "opt_in") as a basis the channel accepts, "" when none.

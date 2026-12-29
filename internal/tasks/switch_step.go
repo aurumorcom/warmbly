@@ -348,7 +348,7 @@ func contactAIContext(contact *models.Contact) string {
 	add("email", contact.Email)
 	add("company", contact.Company)
 	add("phone", contact.Phone)
-	for _, ch := range models.SocialChannels {
+	for _, ch := range models.ContactSocialChannels {
 		id, ok := contact.Social[ch]
 		if !ok {
 			continue
@@ -357,8 +357,19 @@ func contactAIContext(contact *models.Contact) string {
 		if handle == "" {
 			continue
 		}
-		if ch == models.SocialLinkedIn && !strings.Contains(strings.ToLower(handle), "linkedin.com/") {
-			handle = models.LinkedInProfileURL(handle)
+		switch ch {
+		case models.SocialLinkedIn:
+			if !strings.Contains(strings.ToLower(handle), "linkedin.com/") {
+				handle = models.LinkedInProfileURL(handle)
+			}
+		case models.SocialYouTube:
+			if u := models.YouTubeProfileURL(handle); u != "" {
+				handle = u
+			}
+		case models.SocialX:
+			if u := models.XProfileURL(handle); u != "" {
+				handle = u
+			}
 		}
 		add(ch, handle)
 	}

@@ -15,8 +15,8 @@ import { Label, TextInput } from "@/components/ui/field";
 import { SelectMenu } from "@/components/ui/select-menu";
 import ChannelMark from "@/components/app/social/ChannelMark";
 import { useSocialChannels } from "@/lib/api/hooks/app/social/useSocial";
-import type { SocialChannel } from "@/lib/api/models/app/social/Social";
-import { CHANNELS, HANDLE_HINT, HANDLE_PLACEHOLDER, channelLabel, consentLabel, handleProblem, orderedCatalog } from "@/lib/social/channels";
+import type { ContactSocialChannel } from "@/lib/api/models/app/social/Social";
+import { CHANNELS, HANDLE_HINT, HANDLE_PLACEHOLDER, PROFILE_ONLY_CHANNELS, channelLabel, consentLabel, handleProblem, orderedCatalog } from "@/lib/social/channels";
 import type { AppError } from "@/lib/api/client/normalizeError";
 import buildError from "@/lib/helper/buildError";
 import CategoryPicker from "./CategoryPicker";
@@ -42,7 +42,7 @@ export function NewContactDialog({ open, onClose, campaign, segment }: Props) {
     const [lastName, setLastName] = React.useState("");
     const [company, setCompany] = React.useState("");
     const [phone, setPhone] = React.useState("");
-    const [socialChannel, setSocialChannel] = React.useState<SocialChannel>("linkedin");
+    const [socialChannel, setSocialChannel] = React.useState<ContactSocialChannel>("linkedin");
     const [socialHandle, setSocialHandle] = React.useState("");
     const [socialBasis, setSocialBasis] = React.useState("");
     const catalog = useSocialChannels(open);
@@ -196,10 +196,10 @@ export function NewContactDialog({ open, onClose, campaign, segment }: Props) {
                                     <SelectMenu
                                         value={socialChannel}
                                         onChange={(v) => {
-                                            setSocialChannel(v as SocialChannel);
+                                            setSocialChannel(v as ContactSocialChannel);
                                             setSocialBasis("");
                                         }}
-                                        options={(specs.length ? specs.map((c) => c.channel) : CHANNELS).map((c) => ({
+                                        options={[...(specs.length ? specs.map((c) => c.channel) : CHANNELS), ...PROFILE_ONLY_CHANNELS].map((c) => ({
                                             value: c,
                                             label: channelLabel(c, catalog.data),
                                             icon: <ChannelMark channel={c} className="size-3.5" />,

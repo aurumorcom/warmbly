@@ -1273,6 +1273,9 @@ func Run(
 				// dashboard variable picker. Fixed path, so before /:id.
 				contacts.GET("/custom-fields", m.RequireAccess(models.PermViewContacts, models.APIPermReadContacts), h.ListContactCustomFields)
 
+				// Resolve an ambiguous YouTube link via public oEmbed before saving.
+				contacts.POST("/social/resolve", m.RequireAccess(models.PermManageContacts, models.APIPermWriteContacts), h.ResolveContactSocial)
+
 				// Contact 360 view: hydrated detail, every email sent to
 				// the contact, and the merged activity timeline.
 				contacts.GET("/:id", m.RequireAccess(models.PermViewContacts, models.APIPermReadContacts), h.GetContact)
