@@ -32,8 +32,8 @@ import type { AppError } from "@/lib/api/client/normalizeError";
 import useUpdateContact from "@/lib/api/hooks/app/contacts/useUpdateContact";
 import { useSocialChannels, useSocialContactActivity } from "@/lib/api/hooks/app/social/useSocial";
 import type Contact from "@/lib/api/models/app/contacts/Contact";
-import type { ChannelSpec, SocialChannel, SocialContactAction } from "@/lib/api/models/app/social/Social";
-import { CHANNELS, CONSENT_LABEL, HANDLE_HINT, HANDLE_PLACEHOLDER, channelLabel, consentLabel, handleProblem, orderedCatalog } from "@/lib/social/channels";
+import type { ChannelSpec, ContactSocialChannel, SocialContactAction } from "@/lib/api/models/app/social/Social";
+import { CHANNELS, CONSENT_LABEL, HANDLE_HINT, HANDLE_PLACEHOLDER, PROFILE_ONLY_CHANNELS, channelLabel, consentLabel, handleProblem, isProfileOnlyChannel, orderedCatalog, profileUrl } from "@/lib/social/channels";
 import { socialErrorCode, socialErrorMessage, socialOutcomeLabel } from "@/lib/social/errors";
 import buildError from "@/lib/helper/buildError";
 import { cn } from "@/lib/utils";
@@ -56,16 +56,17 @@ function Identities({ contact }: { contact: Contact }) {
     const canEdit = usePermission("MANAGE_CONTACTS");
     const update = useUpdateContact(contact.id);
     const confirm = useConfirm();
-    const [editing, setEditing] = React.useState<SocialChannel | null>(null);
+    const [editing, setEditing] = React.useState<ContactSocialChannel | null>(null);
     const social = contact.social ?? {};
     const specs = orderedCatalog(catalog.data);
-    const channels: SocialChannel[] = specs.length ? specs.map((c) => c.channel) : CHANNELS;
+    const channels: ContactSocialChannel[] = [...(specs.length ? specs.map((c) => c.channel) : CHANNELS), ...PROFILE_ONLY_CHANNELS];
     const present = channels.filter((c) => social[c]?.handle);
     const missing = channels.filter((c) => !social[c]?.handle);
 
-    const save = async (channel: SocialChannel, handle: string, basis: string): Promise<string | null> => {
+    const save = async (channel: ContactSocialChannel, handle: string, basis: string): Promise<string | null> => {
         try {
-            await update.mutateAsync({ social: { [channel]: { handle: handle.trim(), consent_basis: basis || null } } });
+            const consentBasis = isProfileOnlyChannel(channel) ? null : basis || null;
+            await update.mutateAsync({ social: { [channel]: { handle: handle.trim(), consent_basis: consentBasis } } });
             setEditing(null);
             return null;
         } catch (e) {
@@ -73,9 +74,11 @@ function Identities({ contact }: { contact: Contact }) {
             return code === "invalid_social_handle" || code === "consent_required" ? socialErrorMessage(e) : buildError(e as AppError);
         }
     };
-    const remove = (channel: SocialChannel) =>
+    const remove = (channel: ContactSocialChannel) =>
         confirm.show(
-            `Remove this contact's ${channelLabel(channel, catalog.data)} handle? Campaign steps on ${channelLabel(channel, catalog.data)} pass them over until one is added again.`,
+            isProfileOnlyChannel(channel)
+                ? `Remove this contact's ${channelLabel(channel, catalog.data)} profile link?`
+                : `Remove this contact's ${channelLabel(channel, catalog.data)} handle? Campaign steps on ${channelLabel(channel, catalog.data)} pass them over until one is added again.`,
             async () => {
                 try {
                     await update.mutateAsync({ social: { [channel]: null } });
@@ -107,7 +110,18 @@ function Identities({ contact }: { contact: Contact }) {
                             <ChannelMark channel={c} className="size-4" />
                             <div className="min-w-0 flex-1">
                                 <div className="flex min-w-0 items-center gap-1.5">
-                                    <span className="truncate text-[12.5px] text-slate-900">{social[c]?.handle}</span>
+                                    {profileUrl(c, social[c]?.handle) ? (
+                                        <a
+                                            href={profileUrl(c, social[c]?.handle) ?? undefined}
+                                            target="_blank"
+                                            rel="noopener noreferrer nofollow"
+                                            className="truncate text-[12.5px] text-slate-900 hover:text-sky-700 hover:underline"
+                                        >
+                                            {social[c]?.handle}
+                                        </a>
+                                    ) : (
+                                        <span className="truncate text-[12.5px] text-slate-900">{social[c]?.handle}</span>
+                                    )}
                                     <SocialProfileLink channel={c} handle={social[c]?.handle} label={contact.first_name || contact.email} className="shrink-0" />
                                 </div>
                                 <ConsentLine spec={specs.find((s) => s.channel === c)} basis={social[c]?.consent_basis} recordedAt={social[c]?.consent_recorded_at} />
@@ -189,7 +203,7 @@ function IdentityEditor({
     onCancel,
     onSave,
 }: {
-    channel: SocialChannel;
+    channel: ContactSocialChannel;
     spec: ChannelSpec | undefined;
     initialHandle: string;
     initialBasis: string;
@@ -200,7 +214,7 @@ function IdentityEditor({
     const [basis, setBasis] = React.useState(initialBasis);
     const [error, setError] = React.useState<string | null>(null);
     const [saving, setSaving] = React.useState(false);
-    const bases = spec?.consent_bases?.length ? spec.consent_bases : spec?.consent_required ? Object.keys(CONSENT_LABEL) : [];
+    const bases = isProfileOnlyChannel(channel) ? [] : spec?.consent_bases?.length ? spec.consent_bases : spec?.consent_required ? Object.keys(CONSENT_LABEL) : [];
     const options = [
         { value: NO_BASIS, label: spec?.consent_required ? "No consent recorded" : "None" },
         ...bases.map((b) => ({ value: b, label: consentLabel(b) })),

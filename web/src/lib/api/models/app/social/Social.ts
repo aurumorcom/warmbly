@@ -5,6 +5,8 @@ import type Pagination from "@/lib/api/models/app/Pagination";
 import type { QuotePayment } from "@/lib/api/models/app/store/Store";
 
 export type SocialChannel = "linkedin" | "instagram" | "whatsapp" | "telegram" | "facebook";
+export type ProfileOnlyChannel = "youtube" | "x";
+export type ContactSocialChannel = SocialChannel | ProfileOnlyChannel;
 export type SocialMode = "none" | "managed" | "linked";
 export type SocialTier = "standard" | "agency" | "agency_pro" | "enterprise";
 export type SocialBuyBlocked = "plan_required" | "partner_managed";
@@ -561,10 +563,10 @@ export interface ContactSocialIdentity {
     consent_recorded_at?: Date | string | null;
 }
 
-export type ContactSocial = Partial<Record<SocialChannel, ContactSocialIdentity>>;
+export type ContactSocial = Partial<Record<ContactSocialChannel, ContactSocialIdentity>>;
 
 /** PATCH shape: a channel set to null clears it; absent channels are left alone. */
-export type ContactSocialPatch = Partial<Record<SocialChannel, { handle: string; consent_basis: ConsentBasis | string | null } | null>>;
+export type ContactSocialPatch = Partial<Record<ContactSocialChannel, { handle: string; consent_basis: ConsentBasis | string | null } | null>>;
 
 export type SocialActionStatus = "pending" | "queued" | "running" | "succeeded" | "skipped" | "failed" | "cancelled" | "expired" | string;
 

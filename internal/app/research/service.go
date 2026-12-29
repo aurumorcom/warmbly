@@ -331,7 +331,7 @@ func formatSocial(social models.ContactSocial) []Social {
 		return nil
 	}
 	var out []Social
-	for _, ch := range models.SocialChannels {
+	for _, ch := range models.ContactSocialChannels {
 		id, ok := social[ch]
 		if !ok {
 			continue
@@ -341,10 +341,21 @@ func formatSocial(social models.ContactSocial) []Social {
 			continue
 		}
 		val := handle
-		if ch == models.SocialLinkedIn && !strings.Contains(strings.ToLower(handle), "linkedin.com/") {
-			val = models.LinkedInProfileURL(handle)
+		switch ch {
+		case models.SocialLinkedIn:
+			if !strings.Contains(strings.ToLower(handle), "linkedin.com/") {
+				val = models.LinkedInProfileURL(handle)
+			}
+		case models.SocialYouTube:
+			if u := models.YouTubeProfileURL(handle); u != "" {
+				val = u
+			}
+		case models.SocialX:
+			if u := models.XProfileURL(handle); u != "" {
+				val = u
+			}
 		}
-		out = append(out, Social{Label: models.SocialChannelLabel(ch), Value: val})
+		out = append(out, Social{Label: models.ContactSocialLabel(ch), Value: val})
 	}
 	return out
 }

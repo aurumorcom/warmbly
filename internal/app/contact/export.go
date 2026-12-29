@@ -183,9 +183,9 @@ func validateFieldList(fields []string) *errx.Error {
 func fieldHeader(f string) string {
 	if ch, consent, ok := models.SocialImportTarget(f); ok {
 		if consent {
-			return models.SocialChannelLabel(ch) + " Consent"
+			return models.ContactSocialLabel(ch) + " Consent"
 		}
-		return models.SocialChannelLabel(ch)
+		return models.ContactSocialLabel(ch)
 	}
 	if strings.HasPrefix(f, "custom:") {
 		return strings.TrimPrefix(f, "custom:")

@@ -20,6 +20,11 @@ const SOCIAL_IMPORT_CHANNELS: [string, string][] = [
     ["facebook", "Facebook"],
 ];
 
+const PROFILE_ONLY_IMPORT_CHANNELS: [string, string][] = [
+    ["youtube", "YouTube"],
+    ["x", "X"],
+];
+
 export const STANDARD_TARGETS: { id: string; label: string }[] = [
     { id: "ignore", label: "Ignore" },
     { id: "email", label: "Email" },
@@ -36,6 +41,8 @@ export const STANDARD_TARGETS: { id: string; label: string }[] = [
         { id: `social.${c}`, label: name },
         { id: `social.${c}.consent`, label: `${name} consent` },
     ]),
+    // Profile-only channels carry no consent basis.
+    ...PROFILE_ONLY_IMPORT_CHANNELS.map(([c, name]) => ({ id: `social.${c}`, label: name })),
 ];
 
 // Vocabularies the verification_status target can read, for the mapping
